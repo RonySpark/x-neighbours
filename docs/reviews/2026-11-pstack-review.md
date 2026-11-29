@@ -30,9 +30,9 @@ The four offline commands in `.github/workflows/tests.yml` also exited 0. Each o
 
 ### 2. A missing public count is reported as zero
 
-**Evidence.** `like_count`, `repost_count`, and `quote_count` at `x_neighbours.py:925` use `.get(key, 0) or 0`. A post with no `public_metrics` makes `like_count` return 0. `saved_read_notes` then returns no line. The per-post section prints `0 likes`. The period total for likes is 0. A post with `like_count` 4 and no liker file does get the note `likers not fetched for 1 posts with likes`, and the per-post line for that post still says `0 likes`. A post with `retweet_count` 5 and no `repost_count` also returns 0, so missing reposters are not noted. Upstream `like_count` at `x_neighbours.py:943` is the same expression and does not read `retweet_count`. `saved_read_notes` and the per-post lines are on this fork.
+**Evidence.** `like_count`, `repost_count`, and `quote_count` at `x_neighbours.py:925` use `.get(key, 0) or 0`. A post with no `public_metrics` makes `like_count` return 0. `saved_read_notes` then returns no line. The per-post section prints `0 likes`. The period total for likes is 0. A post with `like_count` 4 and no liker file does get the note `likers not fetched for 1 posts with likes`, and the per-post line for that post still says `0 likes`. A post with `retweet_count` 5 and no `repost_count` also returns 0, so missing reposters are not noted. Fifteen saved likers on a post with no `public_metrics` still leave `saved_read_notes` empty, because the missing count has already become 0 and the truncation rule never runs. Upstream `like_count` at `x_neighbours.py:943` is the same expression and does not read `retweet_count`. `saved_read_notes` and the per-post lines are on this fork.
 
-**Why.** Zero is doing two jobs. It means "the post has no likes" and it means "the file or the field was absent". The fetch note, which is the only warning, fires only after the missing value has already been turned into 0. The X API field for reposts is `retweet_count`. The runbook tells the bot to read `repost_count`. A saved page that keeps the API name looks like a post with no reposts. `fmt_num(None)` at `x_neighbours.py:393` also returns `0`, so a missing follower count on a card is printed as 0.
+**Why.** Zero is doing two jobs. It means "the post has no likes" and it means "the file or the field was absent". The fetch note, which is the only warning, fires only after the missing value has already been turned into 0. A long saved list with no public count looks complete. The X API field for reposts is `retweet_count`. The runbook tells the bot to read `repost_count`. A saved page that keeps the API name looks like a post with no reposts.
 
 **Smallest fix.** Make the three helpers return `None` when the field is absent, and read `retweet_count` when `repost_count` is absent. When the value is `None`, omit it from the total and print a note. Add one test with a post that has no `public_metrics`, and one with only `retweet_count`.
 
@@ -160,11 +160,11 @@ The four offline commands in `.github/workflows/tests.yml` also exited 0. Each o
 
 ### 15. `likes_truncated` and `Data.window` are unused by the report
 
-**Evidence.** `likes_truncated` is assigned at `x_neighbours.py:470` and appended at `x_neighbours.py:524`. Nothing reads it. The truncation the report shows comes from `saved_read_notes`. `Data.window` is called from `tests/test_referenced.py` and not from the report path. Upstream also writes `likes_truncated` and has no other reader in that tree.
+**Evidence.** `likes_truncated` is assigned at `x_neighbours.py:470` and appended at `x_neighbours.py:524`. Nothing reads it. The truncation the report shows comes from `saved_read_notes`. `Data.window` is called from `tests/test_referenced.py` and not from the report path. `summary()` at `x_neighbours.py:1042` has no caller. A user with no `public_metrics` makes `summary()` return a line that says 0 followers and 0 posts, through `fmt_num` at `x_neighbours.py:393`. Upstream also writes `likes_truncated` and has no other reader in that tree.
 
-**Why.** The list looks like the truncation feature. It is a second definition that the report does not use. `Data.window` can drift away from `build_activity` while its test stays green.
+**Why.** The list looks like the truncation feature. It is a second definition that the report does not use. `Data.window` can drift away from `build_activity` while its test stays green. `summary()` is the same shape of leftover. Its zero line is not on the report today, because nothing calls it.
 
-**Smallest fix.** Delete `likes_truncated`. Point the referenced-post test at `build_activity`, then delete `Data.window` if nothing else calls it.
+**Smallest fix.** Delete `likes_truncated` and `summary()`. Point the referenced-post test at `build_activity`, then delete `Data.window` if nothing else calls it.
 
 **Size.** S. **Engineering.** **Upstream-worthy** for the unread list. The `window` test is on this fork's tests.
 
@@ -177,3 +177,5 @@ Invalid `likes_*.json` aborts the report. That path does not score the missing l
 The chat report shows five rows and puts the rest in the `more` JSON. That matches the runbook.
 
 The fictional samples under `examples/` and `tests/fixtures/` are the account-shaped data in git, apart from the locations in item 1.
+
+A `counts.csv` cell that contains `0` for following is a known zero. The "Now" line shows `0 following`. An empty cell stays off that line. That is the split the loader already makes.

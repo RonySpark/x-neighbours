@@ -14,10 +14,12 @@ It reads raw JSON saved from X tool calls (see README.md) in the data folder:
   my_posts_*.json      get_users_posts for the owner, including replies and reposts
 
   Followers and following come from Echo's daily snapshot (--snapshot-dir /
-  config snapshot_dir). Newest YYYY-MM-DD.json is a JSON list of follower
-  user objects. following/YYYY-MM-DD.json is an id-to-user dict. Missing
-  following/ for that date leaves following empty. counts.csv is daily
-  totals; a missing file skips the trend section with one line.
+  config snapshot_dir). Newest YYYY-MM-DD.json is either a JSON list of
+  follower user objects, or an object with a followers list
+  ({"date": "...", "followers": [...]}). following/YYYY-MM-DD.json is an
+  id-to-user dict. Missing following/ for that date leaves following empty.
+  counts.csv is daily totals; a missing file skips the trend section with
+  one line.
 
   When --snapshot-dir is absent, the offline fallback is:
   followers_*.json     saved follower pages
@@ -113,6 +115,21 @@ def newest_snapshot_date(folder):
     return max(dates)
 
 
+def echo_follower_list(payload, path):
+    """Users from one dated Echo snapshot.
+
+    A file is a JSON list of user objects, or an object with a followers
+    list ({"date": "...", "followers": [...]}). Anything else is an error.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("followers"), list):
+        payload = payload["followers"]
+    if isinstance(payload, list):
+        return payload
+    raise SystemExit(
+        f"{path} must be a JSON list of users, or an object with a followers list"
+    )
+
+
 def load_echo_snapshot(folder):
     """Newest Echo daily snapshot as (date, followers_doc, following_doc or None)."""
     day = newest_snapshot_date(folder)
@@ -121,8 +138,7 @@ def load_echo_snapshot(folder):
     if not loaded:
         raise SystemExit(f"no YYYY-MM-DD.json snapshots in {folder}")
     _, payload = loaded[0]
-    if not isinstance(payload, list):
-        raise SystemExit(f"{followers_path} must be a JSON list of users")
+    payload = echo_follower_list(payload, followers_path)
     following_path = os.path.join(folder, "following", f"{day}.json")
     following_doc = None
     if os.path.isfile(following_path):
@@ -3623,7 +3639,7 @@ def main():
     parser.add_argument("--data", default=os.path.join(here, "data"))
     parser.add_argument(
         "--snapshot-dir", dest="snapshot_dir",
-        help="Echo daily snapshot folder (YYYY-MM-DD.json followers, following/YYYY-MM-DD.json)")
+        help="Echo daily snapshot folder (YYYY-MM-DD.json follower list or {followers}, following/YYYY-MM-DD.json)")
     parser.add_argument(
         "--backfill-counts", action="store_true",
         help="add missing counts.csv rows from follower snapshots, then exit")

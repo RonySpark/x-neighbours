@@ -208,7 +208,7 @@ The age on each line is that post's `created_at` against the actual current UTC 
 
 ### 7. Followers and following
 
-Do not call `get_users_me_followers` or `get_users_me_following`. Echo's daily snapshot is the source of truth. Pass `--snapshot-dir /workspace/content/followers` (or set `snapshot_dir` in config). The newest `YYYY-MM-DD.json` is the follower list; `following/YYYY-MM-DD.json` is who you follow. If `--snapshot-dir` is absent, the script falls back to saved `data/followers_*.json` and `data/following_*.json`. Do not fetch those lists from X. Unfollows in the report use the config timezone, or Australia/Adelaide when that timezone is blank.
+Do not call `get_users_me_followers` or `get_users_me_following`. Echo's daily snapshot is the source of truth. Pass `--snapshot-dir /workspace/content/followers` (or set `snapshot_dir` in config). The newest `YYYY-MM-DD.json` is the follower list: a JSON list of users, or an object with a `followers` list (`date` may be set too). `following/YYYY-MM-DD.json` is who you follow. If `--snapshot-dir` is absent, the script falls back to saved `data/followers_*.json` and `data/following_*.json`. Do not fetch those lists from X. Unfollows in the report use the config timezone, or Australia/Adelaide when that timezone is blank.
 
 ## Run the script
 

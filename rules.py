@@ -20,6 +20,7 @@ GLOBAL_VERSION = 1
 
 LIKE_WEIGHT = 1
 REPLY_WEIGHT = 3
+NEGATIVE_REPLY_WEIGHT = -3
 CONVERSATION_FLOOR = 2
 SCORE_NUMERATOR = 50
 SCORE_WINDOW_DAYS = 90
@@ -94,6 +95,13 @@ def as_dict():
         "score": "likes + reposts + 3 * (replies + quotes)",
         "like_weight": LIKE_WEIGHT,
         "reply_weight": REPLY_WEIGHT,
+        "negative_reply_weight": NEGATIVE_REPLY_WEIGHT,
+        "negative_reply": (
+            "A negative reply scores negative_reply_weight instead of reply_weight "
+            "and does not earn mutual_bonus or author_engaged_bonus. "
+            "A reply that addresses only grok, or only other accounts, scores 0. "
+            "An unlabelled reply scores as neutral."
+        ),
         "min_score": "max(8, ceil(50 * period_days / 90))",
         "conversation_floor": CONVERSATION_FLOOR,
         "default_period_days": DEFAULT_PERIOD_DAYS,

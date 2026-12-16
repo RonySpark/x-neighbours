@@ -4,6 +4,7 @@
   "name": "",
   "like_weight": 1,
   "reply_weight": 3,
+  "negative_reply_weight": -3,
   "mutual_bonus": 2,
   "new_follower_credit": 1,
   "thread_reply_factor": 0.5,

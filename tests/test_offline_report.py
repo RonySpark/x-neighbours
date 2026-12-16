@@ -190,6 +190,7 @@ class OfflineWeekReportTest(unittest.TestCase):
             "picture png": self.output["picture"],
             "state json": os.path.join(self.out, "state.json"),
             "open items csv": os.path.join(self.out, "open_items.csv"),
+            "reply texts csv": self.output["reply_texts"],
         }
         missing = [name for name, path in wanted.items() if not os.path.isfile(path)]
         self.assertEqual(missing, [], f"missing files: {wanted}")

@@ -109,7 +109,7 @@ Call the tools by these names on the owner's X connection. Always pass `max_resu
 - `start_time`: `START`
 - `exclude`: `retweets`
 - `max_results`: `100`
-- `post.fields`: `created_at,public_metrics,conversation_id`
+- `post.fields`: `created_at,public_metrics,conversation_id,note_tweet`
 - `expansions`: `author_id,in_reply_to_user_id,referenced_posts`
 - `user.fields`: `username,name,profile_image_url,public_metrics`
 
@@ -124,7 +124,7 @@ Request `referenced_posts` in `expansions`. A saved page may call that list `ref
 - `id`: `{ID}`
 - `start_time`: `START`
 - `max_results`: `100`
-- `post.fields`: `created_at,text,conversation_id`
+- `post.fields`: `created_at,text,conversation_id,note_tweet`
 - `expansions`: `author_id,in_reply_to_user_id,referenced_posts`
 - `user.fields`: `username,name,description,public_metrics,profile_image_url`
 
@@ -173,7 +173,7 @@ Same count rule as likes, using `repost_count` and `quote_count`, and this one s
 
 `get_posts_reposted_by` — `id` the post id, `max_results` 100 (the tool maximum; do not lower it), `user.fields=username,name,description,public_metrics,profile_image_url`. Save as `reposts_<postid>`.
 
-`get_posts_quoted_posts` — `id` the post id, `max_results` 100 (the tool maximum is 100 and the minimum is 10), `post.fields=created_at,text,conversation_id`, `expansions=author_id,referenced_posts`, `user.fields=username,name,description,profile_image_url`. Save as `quotes_<postid>`.
+`get_posts_quoted_posts` — `id` the post id, `max_results` 100 (the tool maximum is 100 and the minimum is 10), `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,referenced_posts`, `user.fields=username,name,description,profile_image_url`. Save as `quotes_<postid>`.
 
 ### 5. Posts the owner already engaged with
 
@@ -181,7 +181,7 @@ Do this once per run, before the catch-up pages, and only if today's files are m
 
 `get_users_liked_posts` — `id` `{ID}`, `max_results` 20, `post.fields=id,created_at`, `expansions=author_id`. Save as `my_likes_1`. If `meta.next_token` is present, save one more page as `my_likes_2`, then stop.
 
-`get_users_posts` — `id` `{ID}`, `max_results` 20, no `exclude` (replies and reposts have to be in the page), `post.fields=created_at,text,conversation_id`, `expansions=author_id,in_reply_to_user_id,referenced_posts`. Save as `my_posts_1`. One page only.
+`get_users_posts` — `id` `{ID}`, `max_results` 20, no `exclude` (replies and reposts have to be in the page), `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,in_reply_to_user_id,referenced_posts`. Save as `my_posts_1`. One page only.
 
 Those files, plus replies already in `posts_*.json`, are how Catch up hides a post the owner liked, replied to, reposted, or quoted. A reply's `referenced_tweets` (or `referenced_posts`) id of type `replied_to`, its `conversation_id`, a quote's `quoted` id, and a repost's `retweeted` id all count. The same owner replies tell Replies which mentions are already answered: answered means the owner's reply's `replied_to` id is that mention's id. A page that drops replies, or drops `referenced_posts`, leaves an answered reply marked as not replied.
 
@@ -194,7 +194,7 @@ Read the good neighbours file first (see Good neighbours). If it lists people, f
 - `id`: their user id
 - `max_results`: `100` (the tool maximum). `10` is not enough once posts the owner already liked, reposted, or replied to are skipped
 - `exclude`: `replies` and `retweets`. Pass the two values. `exclude=replies,retweets` is the same pair
-- `post.fields`: `created_at,text,conversation_id`
+- `post.fields`: `created_at,text,conversation_id,note_tweet`
 - `expansions`: `author_id,in_reply_to_user_id,referenced_posts`
 - `user.fields`: `username,name,profile_image_url`
 
@@ -216,7 +216,7 @@ Do not call `get_users_me_followers` or `get_users_me_following`. Echo's daily s
 python3 x_neighbours.py --now <T> --snapshot-dir /workspace/content/followers --good-neighbours <path> --state <state path>
 ```
 
-`<path>` is `good_neighbours.json` in the store. `<state path>` is `state.json` beside it. The script reads `config.json` and `data/`. For each window it writes `report_<window>.md` (sections 1–3), `report_<window>_thanks.md` (section 4), `report_<window>.canvas.tsx` (the Page), and `report_<window>_page.json` (the data that filled the Page), plus `x_neighbours_<window>.png`, the house-framed picture. Each neighbour on that picture is labelled with their display name and, on the line below, their @username. The name is the X user `name` field. Keep `name` in every `user.fields` list in this runbook. When an account has no name, the label is the @username alone. The report card PNG is off unless you pass `--report-card`. Stdout is JSON with totals, `catch_up`, `picture`, `thank_you`, `page_title`, `headline`, `page_canvas`, `page_model`, `messages`, and `fallback_messages`. `thank_you.text` is the thank-you sentence. It names no one. `thank_you.intent` is the post link. `headline` is the one line for the chat. A day window and a fresh on-demand report include `suggest_good_neighbours` and `add_question` when someone in Flowers is not on the list yet. A week window does not. The welcome tour does not: no good-neighbours card, no Good Neighbours Newsletter, and `community_offer` is false. It includes `intro` instead. On the welcome tour, `intro` opens with the greeting and `headline` is the short delivery line, not a second greeting. When the list is not empty, a daily, weekly, or on-request report also writes `good_neighbours_page` (`good_neighbours.canvas.tsx`). `--picture-only` draws `x_neighbours_picture.png` and skips the report. `--first-run` uses `trial_post_count` (default 5), not a day window. A missing good neighbours file is an empty list. `--no-picture` skips the image; the default is to draw it every time. `--since <ISO>` is a report that starts at that time. `picture` is the PNG path. `picture_asset` is `asset:` plus that file name. `picture_alt` is the alt text. The success `messages[0].images` list is empty. The picture is on the Page. `fallback_messages` still carries the PNG when the Page fails.
+`<path>` is `good_neighbours.json` in the store. `<state path>` is `state.json` beside it. The script reads `config.json` and `data/`. For each window it writes `reply_texts.csv` (one row per reply or quote to the owner; `note_tweet.text` when that field was saved, otherwise `text`) and `report_<window>.md` (sections 1–3), `report_<window>_thanks.md` (section 4), `report_<window>.canvas.tsx` (the Page), and `report_<window>_page.json` (the data that filled the Page), plus `x_neighbours_<window>.png`, the house-framed picture. Each neighbour on that picture is labelled with their display name and, on the line below, their @username. The name is the X user `name` field. Keep `name` in every `user.fields` list in this runbook. When an account has no name, the label is the @username alone. The report card PNG is off unless you pass `--report-card`. Stdout is JSON with totals, `catch_up`, `picture`, `thank_you`, `page_title`, `headline`, `page_canvas`, `page_model`, `messages`, and `fallback_messages`. `thank_you.text` is the thank-you sentence. It names no one. `thank_you.intent` is the post link. `headline` is the one line for the chat. A day window and a fresh on-demand report include `suggest_good_neighbours` and `add_question` when someone in Flowers is not on the list yet. A week window does not. The welcome tour does not: no good-neighbours card, no Good Neighbours Newsletter, and `community_offer` is false. It includes `intro` instead. On the welcome tour, `intro` opens with the greeting and `headline` is the short delivery line, not a second greeting. When the list is not empty, a daily, weekly, or on-request report also writes `good_neighbours_page` (`good_neighbours.canvas.tsx`). `--picture-only` draws `x_neighbours_picture.png` and skips the report. `--first-run` uses `trial_post_count` (default 5), not a day window. A missing good neighbours file is an empty list. `--no-picture` skips the image; the default is to draw it every time. `--since <ISO>` is a report that starts at that time. `picture` is the PNG path. `picture_asset` is `asset:` plus that file name. `picture_alt` is the alt text. The success `messages[0].images` list is empty. The picture is on the Page. `fallback_messages` still carries the PNG when the Page fails.
 
 A custom period is `--days 14` (writes `report_custom`). Likes only, replies only, per post, and per day are `--report likes`, `--report replies`, `--per-post`, and `--per-day`. They re-read `data/` and do not need more X calls. Weight flags exist. Keep those values in config only, and never print them.
 

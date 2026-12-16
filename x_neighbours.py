@@ -1536,6 +1536,8 @@ def resolve_weights(cfg):
             cfg, "new_follower_credit", "new_follower_bonus", 0),
         "thread_reply_factor": optional_weight(cfg.get("thread_reply_factor"), 0.5),
         "author_engaged_bonus": optional_weight(cfg.get("author_engaged_bonus"), 1.0),
+        "negative_reply_weight": negative_reply_weight_from(
+            cfg.get("negative_reply_weight", NEGATIVE_REPLY_WEIGHT)),
     }
 
 
@@ -2245,6 +2247,7 @@ DEFAULTS = {
     "name": "",
     "like_weight": 1,
     "reply_weight": 3,
+    "negative_reply_weight": -3,
     "mutual_bonus": 2,
     "new_follower_credit": 1,
     "waiting_rule": {
@@ -2266,6 +2269,7 @@ DEFAULTS = {
     "per_post": False,
     "per_day": False,
     "good_neighbours": None,
+    "tone_labels": None,
     "snapshot_dir": None,
     "timezone": "",
     "fresh_hours": None,
@@ -2517,6 +2521,53 @@ def write_reply_texts(path, rows):
     return path
 
 
+TONE_VALUES = ("positive", "neutral", "negative")
+NEGATIVE_REPLY_WEIGHT = -3
+
+
+def load_reply_tones(path):
+    """post_id to tone. A missing file is an empty map. Unknown tones are ignored."""
+    if not path or not os.path.isfile(path):
+        return {}
+    found = {}
+    try:
+        with open(path, newline="", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                pid = str(row.get("post_id") or "").strip()
+                tone = str(row.get("tone") or "").strip().lower()
+                if pid and tone in TONE_VALUES:
+                    found[pid] = tone
+    except (OSError, csv.Error, UnicodeDecodeError):
+        return {}
+    return found
+
+
+def unlabelled_reply_ids(rows, labels):
+    """Reply post ids that still need a label. Already labelled ids are left out."""
+    labelled = {
+        str(pid) for pid, tone in (labels or {}).items() if tone in TONE_VALUES
+    }
+    return [str(row["post_id"]) for row in rows if str(row["post_id"]) not in labelled]
+
+
+def unlabelled_note(count):
+    count = int(count or 0)
+    if count <= 0:
+        return ""
+    if count == 1:
+        return "1 reply has no label yet"
+    return f"{count} replies have no label yet"
+
+
+def negative_reply_weight_from(value):
+    if value is None or value == "":
+        return NEGATIVE_REPLY_WEIGHT
+    number = whole_number(value)
+    if number >= 0:
+        raise SystemExit("negative_reply_weight must be below zero")
+    return number
+
+
 def reply_parent_id(post):
     replied = referenced_ids(post, "replied_to")
     if replied:
@@ -2528,7 +2579,8 @@ def reply_parent_id(post):
     return None
 
 
-def thread_reply_credit(data, replies, since, until, reply_weight, factor, bonus):
+def thread_reply_credit(data, replies, since, until, reply_weight, factor, bonus,
+                        weight_for=None):
     posts = {}
 
     def add(raw):
@@ -2613,12 +2665,16 @@ def thread_reply_credit(data, replies, since, until, reply_weight, factor, bonus
     if factor:
         buckets = defaultdict(list)
         for author, root, depth, when, pid in rows:
-            if depth in (2, 3):
-                buckets[(author, root)].append((when, pid))
-        each = factor * reply_weight
+            if depth not in (2, 3):
+                continue
+            if weight_for is not None and not weight_for(pid)[0]:
+                continue
+            buckets[(author, root)].append((when, pid))
         for (author, _root), group in buckets.items():
             group.sort()
-            credit[author] += each * len(group[:THREAD_REPLY_CAP])
+            for _when, pid in group[:THREAD_REPLY_CAP]:
+                weight = reply_weight if weight_for is None else weight_for(pid)[0]
+                credit[author] += factor * weight
     if bonus:
         times = defaultdict(list)
         for post in posts.values():
@@ -2634,7 +2690,9 @@ def thread_reply_credit(data, replies, since, until, reply_weight, factor, bonus
                 times[found[1]].append(ts(post["created_at"]))
         grant = bonus * reply_weight
         given = set()
-        for author, root, _depth, when, _pid in rows:
+        for author, root, _depth, when, pid in rows:
+            if weight_for is not None and not weight_for(pid)[1]:
+                continue
             key = (author, root)
             if key in given:
                 continue
@@ -2648,7 +2706,8 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
                    good_neighbours=None, mutual_bonus=0, new_follower_credit=0,
                    repost_weight=None, quote_weight=None,
                    thread_reply_factor=0.5, author_engaged_bonus=1.0,
-                   only_posts=None):
+                   only_posts=None, negative_reply_weight=NEGATIVE_REPLY_WEIGHT,
+                   tone_labels=None, owner_handle=""):
     if repost_weight is None:
         repost_weight = like_weight
     if quote_weight is None:
@@ -2747,13 +2806,42 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             if not hidden_user(data, uid):
                 reposts_c[uid] += 1
                 seen_at[uid].append(when)
+    reply_rows = reply_text_rows(data, since, until, owner_handle)
+    tone_of = tone_labels or {}
+    by_post = {row["post_id"]: row for row in reply_rows}
+
+    def classify(pid):
+        tone = tone_of.get(str(pid))
+        if tone not in TONE_VALUES:
+            tone = "neutral"
+        row = by_post.get(str(pid))
+        if row is None:
+            return "owner", tone
+        return row["addresses"], tone
+
+    def weight_for(pid, kind="reply"):
+        addresses, tone = classify(pid)
+        if addresses in ("grok_only", "others_only"):
+            return 0, False
+        if tone == "negative":
+            return negative_reply_weight, False
+        if kind == "quote":
+            return quote_weight, True
+        return reply_weight, True
+
+    reply_points = defaultdict(float)
+    quote_points = defaultdict(float)
     mutual_replies = Counter()
     for item in items:
         author = item["author_id"]
-        (quote_c if item["kind"] == "quote" else reply_c)[author] += 1
-        if author:
-            seen_at[author].append(item["created_at"])
-        if item["kind"] != "reply":
+        weight, bonus_ok = weight_for(item["id"], item["kind"])
+        if weight or bonus_ok:
+            (quote_c if item["kind"] == "quote" else reply_c)[author] += 1
+            if author:
+                seen_at[author].append(item["created_at"])
+        if weight:
+            (quote_points if item["kind"] == "quote" else reply_points)[author] += weight
+        if not bonus_ok or item["kind"] != "reply":
             continue
         on_id = item.get("on_id")
         on_post = data.posts.get(on_id) if on_id else None
@@ -2769,22 +2857,16 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
         fresh = set()
     credit = thread_reply_credit(
         data, thread_replies, since, until, reply_weight,
-        thread_reply_factor, author_engaged_bonus)
+        thread_reply_factor, author_engaged_bonus, weight_for=weight_for)
 
     def points(uid, which):
         likes = likes_c[uid] if which != "replies" else 0
         reposts = reposts_c[uid] if which != "replies" else 0
-        replies = reply_c[uid] if which != "likes" else 0
-        quotes = quote_c[uid] if which != "likes" else 0
-        if which == "likes":
-            replies = quotes = 0
         if which == "replies":
             likes = reposts = 0
-        total = (likes * like_weight
-                 + reposts * repost_weight
-                 + replies * reply_weight
-                 + quotes * quote_weight)
+        total = likes * like_weight + reposts * repost_weight
         if which != "likes":
+            total += reply_points[uid] + quote_points[uid]
             total += credit.get(uid, 0)
         relation = data.relation(uid)
         if relation == "mutual" and which != "likes":
@@ -2853,6 +2935,7 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             "reposts": repost_n,
         })
     interactions.sort(key=lambda row: (
+        -points(row["id"], mode),
         -(row["replies"] + row["likes"] + row["reposts"]),
         -row["replies"],
         -row["likes"],
@@ -2932,6 +3015,7 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
         "catch_hint": not good,
         "all_caught_up": not catch_up and bool(good),
         "owner_replied_in": getattr(data, "owner_replied_in", set()),
+        "reply_rows": reply_rows,
     }
 
 
@@ -2946,10 +3030,16 @@ def owner_zone(name):
 
 
 def suggest_good_neighbours(activity, neighbours, limit=5, top=10):
-    """Up to five people from Flowers who are not already good neighbours."""
+    """Up to five people from Flowers who are not already good neighbours.
+
+    A score at or below zero is left out. The number is not shown.
+    """
     ids, names = good_neighbour_ids(neighbours or [])
+    ranked = activity.get("ranked") or {}
     picked = []
     for row in activity["interactions"][:top]:
+        if ranked.get(row["id"], 0) <= 0:
+            continue
         if is_good_neighbour(row["id"], row["username"], ids, names):
             continue
         picked.append({
@@ -3449,7 +3539,7 @@ def load_open_status(path):
     return previous
 
 
-def open_item_rows(data, activity, thanks, handle, waiting_rule=None):
+def open_item_rows(data, activity, thanks, handle, waiting_rule=None, skip_post_ids=None):
     rows = []
     seen = set()
 
@@ -3478,8 +3568,17 @@ def open_item_rows(data, activity, thanks, handle, waiting_rule=None):
                 "Follows you; you don't follow them",
                 f"https://x.com/{row.get('username')}",
             )
+    threads = activity.get("threads") or []
+    skip = {str(pid) for pid in (skip_post_ids or ())}
+    if skip:
+        kept = []
+        for thread in threads:
+            items = [item for item in (thread.get("items") or []) if str(item.get("id")) not in skip]
+            if items:
+                kept.append({**thread, "items": items})
+        threads = kept
     unanswered, _answered = greeting_rows(
-        activity.get("threads") or [], waiting_rule,
+        threads, waiting_rule,
         owner_replied_in=activity.get("owner_replied_in"))
     for row in unanswered:
         add(
@@ -3818,7 +3917,8 @@ def thank_you_post(when, zone):
 
 def extra_sections(data, since, now, handle, top, like_weight, reply_weight, per_post, per_day,
                    repost_weight=None, quote_weight=None, mutual_bonus=0,
-                   new_follower_credit=0):
+                   new_follower_credit=0, negative_reply_weight=NEGATIVE_REPLY_WEIGHT,
+                   tone_labels=None, owner_handle=""):
     lines = []
     if per_day:
         lines += ["### Per day", ""]
@@ -3826,7 +3926,9 @@ def extra_sections(data, since, now, handle, top, like_weight, reply_weight, per
             activity = build_activity(
                 data, day_start, day_end, top, like_weight, reply_weight, "both", now,
                 mutual_bonus=mutual_bonus, new_follower_credit=new_follower_credit,
-                repost_weight=repost_weight, quote_weight=quote_weight)
+                repost_weight=repost_weight, quote_weight=quote_weight,
+                negative_reply_weight=negative_reply_weight,
+                tone_labels=tone_labels, owner_handle=owner_handle)
             totals = activity["totals"]
             lines.append(
                 f"- **{day.isoformat()}** — {totals['replies']} replies, {totals['quotes']} quotes, "
@@ -3919,6 +4021,8 @@ def main():
     parser.add_argument("--no-image", action="store_true")
     parser.add_argument("--good-neighbours", dest="good_neighbours",
                         help="path to the personal good neighbours JSON; a missing file is an empty list")
+    parser.add_argument("--tone-labels", dest="tone_labels",
+                        help="optional CSV of post_id,tone for replies already labelled")
     args = parser.parse_args()
     if args.backfill_counts:
         folder = args.snapshot_dir
@@ -4007,6 +4111,8 @@ def main():
     new_follower_credit = weights["new_follower_credit"]
     thread_reply_factor = weights["thread_reply_factor"]
     author_engaged_bonus = weights["author_engaged_bonus"]
+    negative_reply_weight = weights["negative_reply_weight"]
+    tone_labels = load_reply_tones(cfg.get("tone_labels"))
     waiting_rule = waiting_rule_from(cfg.get("waiting_rule"))
     me_id = str(cfg["user_id"])
     now = ts(args.now) if args.now else datetime.now(timezone.utc)
@@ -4069,7 +4175,9 @@ def main():
             mutual_bonus=mutual_bonus, new_follower_credit=new_follower_credit,
             repost_weight=repost_weight, quote_weight=quote_weight,
             thread_reply_factor=thread_reply_factor,
-            author_engaged_bonus=author_engaged_bonus)
+            author_engaged_bonus=author_engaged_bonus,
+            negative_reply_weight=negative_reply_weight,
+            tone_labels=tone_labels, owner_handle=cfg["handle"])
         picture_path = os.path.join(args.out, "x_neighbours_picture.png")
         if span_days == 7:
             subtitle = SUBTITLES[mode].get("week", "Top neighbours of the last 7 days")
@@ -4110,6 +4218,8 @@ def main():
             repost_weight=repost_weight, quote_weight=quote_weight,
             thread_reply_factor=thread_reply_factor,
             author_engaged_bonus=author_engaged_bonus,
+            negative_reply_weight=negative_reply_weight,
+            tone_labels=tone_labels, owner_handle=cfg["handle"],
             only_posts=trial_ids if key == "first" else None)
         md_path = os.path.join(args.out, f"report_{key}.md")
         png_path = os.path.join(args.out, f"report_{key}.png")
@@ -4145,6 +4255,11 @@ def main():
         fetch_notes = saved_read_notes(
             data, since, now,
             scored_ids=[person["id"] for person in activity.get("catch_up") or []])
+        reply_rows = activity.get("reply_rows") or []
+        missing_labels = unlabelled_reply_ids(reply_rows, tone_labels)
+        label_note = unlabelled_note(len(missing_labels))
+        if label_note:
+            fetch_notes.append(label_note)
         intro = (
             trial_intro(len(trial_ids or []), name=cfg.get("name"), handle=cfg.get("handle"))
             if key == "first" else None)
@@ -4164,11 +4279,17 @@ def main():
         open_path = os.path.join(args.out, "open_items.csv")
         write_open_items(
             open_path,
-            open_item_rows(data, activity, thanks, cfg["handle"], waiting_rule),
+            open_item_rows(
+                data, activity, thanks, cfg["handle"], waiting_rule,
+                skip_post_ids=[
+                    row["post_id"] for row in reply_rows
+                    if tone_labels.get(row["post_id"]) == "negative"
+                ],
+            ),
             load_open_status(open_path),
         )
         reply_path = os.path.join(args.out, "reply_texts.csv")
-        write_reply_texts(reply_path, reply_text_rows(data, since, now, cfg["handle"]))
+        write_reply_texts(reply_path, reply_rows)
         if key == "week":
             with open(thanks_path, "a", encoding="utf-8") as fh:
                 fh.write("\n" + WEEKLY_FEEDBACK + "\n")
@@ -4179,7 +4300,9 @@ def main():
                 cfg["per_post"], cfg["per_day"],
                 repost_weight=repost_weight, quote_weight=quote_weight,
                 mutual_bonus=mutual_bonus,
-                new_follower_credit=new_follower_credit)
+                new_follower_credit=new_follower_credit,
+                negative_reply_weight=negative_reply_weight,
+                tone_labels=tone_labels, owner_handle=cfg["handle"])
             with open(md_path, "a", encoding="utf-8") as fh:
                 fh.write("\n" + extra + "\n")
         page = report_page.build_page_model(
@@ -4215,6 +4338,7 @@ def main():
             "more_counts": {name: len(rows) for name, rows in more.items()},
             "thank_you": thanks,
             "notes": fetch_notes,
+            "unlabelled_replies": missing_labels,
             "page_title": page["title"],
             "headline": page["headline"],
             "page_canvas": canvas_path,

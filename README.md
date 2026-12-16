@@ -190,6 +190,7 @@ These are not in the repo, because they are accounts and secrets:
 | `user_id` | Your numeric X user id, stored as a string |
 | `name` | Your X display name, from `get_users_me`. Blank falls back to `@handle` in the welcome greeting |
 | `like_weight`, `reply_weight` | Quiet points. A reply uses `reply_weight`. A like uses `like_weight`. They order Catch up and the picture. They are not printed on the report or the picture. Override with `--like-weight` and `--reply-weight` |
+| `negative_reply_weight` | Quiet points for a reply the label file marks negative. Default -3, and it must be below zero. It replaces `reply_weight` for that reply. That reply does not earn `mutual_bonus` or `author_engaged_bonus`. A reply with no label uses `reply_weight`. Not printed. An old config that omits this key uses -3 |
 | `repost_weight`, `quote_weight` | Optional. Omit them and a repost uses `like_weight`, a quote uses `reply_weight` |
 | `mutual_bonus` | Extra quiet points per reply from a mutual on your original posts. Default 2. A reply on your reply adds none. Not printed. `mutual_reply_bonus` still works as this key and prints a rename warning on stderr |
 | `new_follower_credit` | Extra quiet points when they follow you, you do not follow them, and they were absent from the follower snapshot at or before the start of the last 7 days. Default 1. Not printed. No snapshot that old means no credit and one stderr note. `new_follower_bonus` still works as this key and prints a rename warning on stderr |

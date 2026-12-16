@@ -18,6 +18,7 @@ report_*_page.json
 x_neighbours_*.png
 open_items.csv
 reply_texts.csv
+reply_tones.csv
 what_worked_*.md
 what_worked_*.json
 

@@ -3,6 +3,8 @@
   "score": "likes + reposts + 3 * (replies + quotes)",
   "like_weight": 1,
   "reply_weight": 3,
+  "negative_reply_weight": -3,
+  "negative_reply": "A negative reply scores negative_reply_weight instead of reply_weight and does not earn mutual_bonus or author_engaged_bonus. A reply that addresses only grok, or only other accounts, scores 0. An unlabelled reply scores as neutral.",
   "min_score": "max(8, ceil(50 * period_days / 90))",
   "conversation_floor": 2,
   "default_period_days": 90,

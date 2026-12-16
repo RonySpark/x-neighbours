@@ -32,6 +32,8 @@ min_score = max(8, ceil(50 × period_days / 90))
 
 Every listed account also needs `replies + quotes` of at least 2 in the period. Likes alone are not enough. After that filter the list is capped at 100, highest score first, then replies plus quotes.
 
+The shared-list formula above is unchanged. The local neighbours score, the one that orders the picture and the good-neighbour suggestions, reads an optional label file. A reply labelled negative scores `negative_reply_weight` (default -3) instead of `reply_weight`, and it does not earn `mutual_bonus` or `author_engaged_bonus`. A reply whose leading mentions are only `@grok`, or only other accounts, scores 0 and earns neither bonus. A reply with no label scores as neutral, the same as `reply_weight`. The report and the page do not print the weight or the labels. They note how many replies have no label yet.
+
 Also left out: the owner, opted-out accounts, suspended or missing accounts, and anyone the owner removes. A note is optional, at most 140 characters, with no link, no @mention, and no promise of a follow. At most 3 tags.
 
 ## The file

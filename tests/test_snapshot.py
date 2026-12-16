@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 
+import followers_welcome as fw
 import x_neighbours as xn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -235,6 +236,70 @@ class CountsTrendTest(unittest.TestCase):
         text = section_from(path)
         self.assertEqual(text, "No counts.csv in the snapshot folder.")
         self.assertNotIn("### Following vs followers", text)
+
+
+def write_snapshot(folder, name, payload):
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    return path
+
+
+SAMPLE_USER = {
+    "id": "201",
+    "username": "sample_user_1",
+    "name": "Sample User",
+    "verified": False,
+    "public_metrics": {"followers_count": 3, "following_count": 1, "tweet_count": 1},
+}
+
+
+class WrappedSnapshotTest(unittest.TestCase):
+    """Echo's dated file may be a list, or an object with a followers list.
+
+    Handles and ids here are fictional.
+    """
+
+    def test_object_with_followers_loads_like_a_list(self):
+        folder = tempfile.mkdtemp(prefix="xn-wrap-")
+        write_snapshot(folder, "2026-11-15.json", {
+            "date": "2026-11-15",
+            "followers": [SAMPLE_USER],
+        })
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertEqual(data.snapshot_date, "2026-11-15")
+        self.assertEqual(data.followers, {"201"})
+        self.assertEqual(data.users["201"]["username"], "sample_user_1")
+        snaps = fw.snapshots(folder)
+        self.assertEqual(snaps, [("2026-11-15", {"201": snaps[0][1]["201"]})])
+        self.assertEqual(snaps[0][1]["201"]["username"], "sample_user_1")
+
+    def test_bare_list_still_loads(self):
+        folder = tempfile.mkdtemp(prefix="xn-list-")
+        write_snapshot(folder, "2026-11-15.json", [SAMPLE_USER])
+        day, doc, following = xn.load_echo_snapshot(folder)
+        self.assertEqual(day, "2026-11-15")
+        self.assertIsNone(following)
+        self.assertEqual([user["id"] for user in doc["data"]], ["201"])
+        self.assertEqual(fw.snapshots(folder)[0][0], "2026-11-15")
+
+    def test_other_shapes_name_the_file_and_both_accepted_forms(self):
+        folder = tempfile.mkdtemp(prefix="xn-bad-")
+        path = write_snapshot(folder, "2026-11-15.json", {"date": "2026-11-15", "users": []})
+        with self.assertRaises(SystemExit) as raised:
+            xn.load_echo_snapshot(folder)
+        message = str(raised.exception)
+        self.assertIn(path, message)
+        self.assertIn("JSON list of users", message)
+        self.assertIn("followers list", message)
+        with self.assertRaises(SystemExit) as again:
+            fw.snapshots(folder)
+        self.assertIn("followers list", str(again.exception))
+        write_snapshot(folder, "2026-11-16.json", {"followers": "nope"})
+        with self.assertRaises(SystemExit) as third:
+            xn.echo_follower_list({"followers": "nope"}, path)
+        self.assertIn("followers list", str(third.exception))
 
 
 if __name__ == "__main__":

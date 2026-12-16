@@ -19,14 +19,13 @@ FIELDS = ("first_seen_date", "username", "name", "verified_type",
 
 
 def snapshots(folder):
-    """Dated JSON lists of users. Ignore .csv files and a pages/ subfolder."""
+    """Dated follower snapshots. Ignore .csv files and a pages/ subfolder."""
     rows = []
     for path, doc in xn.load(os.path.join(folder, "*.json")):
         match = DATE_JSON.match(os.path.basename(path))
         if not match:
             continue
-        if not isinstance(doc, list):
-            raise SystemExit(f"{path} must be a JSON list of users")
+        doc = xn.echo_follower_list(doc, path)
         users = {str(u["id"]): u for u in doc
                  if isinstance(u, dict) and u.get("id") is not None}
         rows.append((match.group(1), users))

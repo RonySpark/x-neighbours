@@ -70,12 +70,16 @@ def build_model(neighbours, catch_up):
         latest = person.get("latest") or {}
         username = (person.get("username") or "").lstrip("@")
         name = person.get("name") or username
-        text = xn.snippet(latest.get("text")) or "Post"
+        shown = xn.quote_for_layout(xn.full_text(latest) or latest.get("text"))
         url = (person.get("latest_url") or "").strip() or None
+        if shown is None:
+            line = xn.READ_THE_POST + _age(latest.get("created_at"))
+        else:
+            line = f"“{shown or 'Post'}”{_age(latest.get('created_at'))}"
         posts.append({
             "lines": [
                 {"parts": [part(name, profile_url(username))]},
-                {"parts": [part(f"“{text}”{_age(latest.get('created_at'))}", url)]},
+                {"parts": [part(line, url)]},
             ],
         })
     listed = []

@@ -1600,6 +1600,92 @@ def snippet(text):
     return text
 
 
+# A report quote stays in the line while it fits a short block. Past this,
+# the line is a link to the post, so a long note does not stretch the card.
+QUOTE_LAYOUT_CHARS = 600
+READ_THE_POST = "Read the post"
+REPLY_TEXT_FIELDS = (
+    "author_handle", "author_id", "post_id", "post_url", "text",
+    "replied_to_post_id", "depth", "addresses", "owner_replied_back",
+)
+
+
+def collapsed(text):
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def full_text(post):
+    """note_tweet.text when that field is present, otherwise text."""
+    if not isinstance(post, dict):
+        return ""
+    note = post.get("note_tweet")
+    if isinstance(note, dict):
+        note_text = note.get("text")
+        if isinstance(note_text, str) and note_text != "":
+            return note_text
+    return post.get("text") or ""
+
+
+def quote_for_layout(text):
+    """Full collapsed quote, or None when it does not fit the report."""
+    flat = collapsed(text)
+    if len(flat) <= QUOTE_LAYOUT_CHARS:
+        return flat
+    return None
+
+
+def linked_quote(text, url):
+    """Markdown quote, or a post link when the text does not fit."""
+    shown = quote_for_layout(text)
+    if shown is None:
+        if url:
+            return f"[{READ_THE_POST}]({url})"
+        return "“…”"
+    body = shown or "Post"
+    quoted = f"“{body}”"
+    if url:
+        return f"[{quoted}]({url})"
+    return quoted
+
+
+def leading_mentions(text):
+    """@handles at the start of a post, before the rest of the sentence."""
+    mentions = []
+    rest = (text or "").lstrip()
+    while rest.startswith("@"):
+        match = re.match(r"@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_])", rest)
+        if not match:
+            break
+        mentions.append(match.group(1))
+        rest = rest[match.end():].lstrip(" \t,")
+        if rest.startswith("\n") and rest.lstrip().startswith("@"):
+            rest = rest.lstrip()
+    return mentions
+
+
+def addresses_for(text, in_reply_to_user_id, owner_id, owner_handle):
+    """owner, grok_only, or others_only.
+
+    Leading @mentions decide when they are present. A reply whose leading
+    mentions are only @grok is grok_only. Only other non-owner accounts is
+    others_only. Otherwise a reply to the owner, or one with no leading
+    mention, is owner.
+    """
+    owner = (owner_handle or "").lstrip("@").lower()
+    mentions = [name.lower() for name in leading_mentions(text)]
+    if mentions:
+        if owner and owner in mentions:
+            return "owner"
+        if all(name == "grok" for name in mentions):
+            return "grok_only"
+        return "others_only"
+    if str(in_reply_to_user_id or "") == str(owner_id):
+        return "owner"
+    if not in_reply_to_user_id:
+        return "owner"
+    return "others_only"
+
+
 THEMES = {
     "midnight": dict(top=(10, 14, 39), bot=(3, 5, 18), glow=(45, 60, 140), orbit=(120, 140, 220, 55),
                      ring0=(126, 160, 255, 255), ring=(90, 110, 190, 255), label_bg=(5, 8, 25, 170),
@@ -2248,7 +2334,7 @@ def utc_now():
 
 
 def post_text(data, pid):
-    text = snippet((data.posts.get(pid) or {}).get("text"))
+    text = collapsed(full_text(data.posts.get(pid) or {}))
     return text or "your post"
 
 
@@ -2301,6 +2387,134 @@ def waiting_rule_from(value):
 
 
 THREAD_REPLY_CAP = 3
+
+
+def reply_text_rows(data, since, until, owner_handle):
+    """One row per reply or quote to the owner in the window.
+
+    text is note_tweet.text when present, otherwise text. depth 1 is a
+    direct reply or quote of the owner's post. addresses is owner,
+    grok_only, or others_only.
+    """
+    posts = {}
+
+    def add(raw):
+        if not isinstance(raw, dict) or raw.get("id") is None:
+            return
+        post = set_referenced(dict(raw))
+        post["id"] = str(post["id"])
+        if post.get("author_id") is not None:
+            post["author_id"] = str(post["author_id"])
+        if post.get("in_reply_to_user_id") is not None:
+            post["in_reply_to_user_id"] = str(post["in_reply_to_user_id"])
+        if post.get("conversation_id") is not None:
+            post["conversation_id"] = str(post["conversation_id"])
+        pid = post["id"]
+        old = posts.get(pid)
+        if old is None or (not full_text(old) and full_text(post)):
+            posts[pid] = post
+        elif isinstance(post.get("note_tweet"), dict) and post["note_tweet"].get("text"):
+            if not (isinstance(old.get("note_tweet"), dict) and old["note_tweet"].get("text")):
+                posts[pid] = post
+
+    for source in data.posts.values():
+        add(source)
+    for source in data.mentions:
+        add(source)
+    for bucket in data.quotes.values():
+        for source in bucket:
+            add(source)
+    for source in data._my_posts:
+        add(source)
+    for source in data._expanded_posts:
+        add(source)
+
+    roots = {str(pid) for pid in data.owner_original_ids}
+    me = str(data.me)
+    memo = {}
+
+    def place(pid, seen):
+        if pid in memo:
+            return memo[pid]
+        node = posts.get(pid)
+        if node is None or pid in seen:
+            return None
+        parent = reply_parent_id(node)
+        if parent in roots:
+            found = (1, parent)
+        elif parent and parent in posts:
+            seen.add(pid)
+            below = place(parent, seen)
+            found = (below[0] + 1, below[1]) if below else None
+        else:
+            found = None
+        memo[pid] = found
+        return found
+
+    def attach(post):
+        pid = str(post.get("id") or "")
+        parent = reply_parent_id(post)
+        found = place(pid, set())
+        if found:
+            return found[0], parent or found[1]
+        owner_posts = data.owner_post_ids()
+        quoted = next(
+            (qid for qid in referenced_ids(post, "quoted") if qid in owner_posts),
+            None,
+        )
+        if quoted and not parent:
+            return 1, quoted
+        if parent and parent in owner_posts:
+            return 2, parent
+        return None
+
+    rows = []
+    seen_ids = set()
+    candidates = list(data.mentions)
+    for bucket in data.quotes.values():
+        candidates.extend(bucket)
+    for raw in candidates:
+        if not isinstance(raw, dict) or raw.get("id") is None:
+            continue
+        pid = str(raw["id"])
+        if pid in seen_ids:
+            continue
+        post = posts.get(pid) or raw
+        author = str(post.get("author_id") or "")
+        if not author or author == me or hidden_user(data, author):
+            continue
+        if not data._in_window(post.get("created_at"), since, until):
+            continue
+        attached = attach(post)
+        if not attached:
+            continue
+        depth, replied_to = attached
+        seen_ids.add(pid)
+        text = full_text(post)
+        handle = (data.users.get(author) or {}).get("username") or ""
+        rows.append({
+            "author_handle": str(handle).lstrip("@"),
+            "author_id": author,
+            "post_id": pid,
+            "post_url": status_url(data, author, pid),
+            "text": text,
+            "replied_to_post_id": str(replied_to or ""),
+            "depth": str(depth),
+            "addresses": addresses_for(
+                text, post.get("in_reply_to_user_id"), me, owner_handle),
+            "owner_replied_back": "yes" if pid in data.owner_replied_to else "no",
+        })
+    rows.sort(key=lambda row: row["post_id"])
+    return rows
+
+
+def write_reply_texts(path, rows):
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(REPLY_TEXT_FIELDS))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({key: row.get(key, "") for key in REPLY_TEXT_FIELDS})
+    return path
 
 
 def reply_parent_id(post):
@@ -2460,7 +2674,7 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             "kind": kind,
             "id": post["id"],
             "author_id": author,
-            "text": snippet(post.get("text")) or "(no text)",
+            "text": collapsed(full_text(post)) or "(no text)",
             "created_at": when,
             "on_id": on_id,
             "on_text": post_text(data, on_id) if on_id else "your post",
@@ -2879,14 +3093,14 @@ def catch_lines(person, now=None):
     """
     del now
     latest = person.get("latest") or {}
-    text = snippet(latest.get("text")) or "Post"
+    text = linked_quote(latest.get("text"), person.get("latest_url") or "")
     when = ""
     if latest.get("created_at"):
         when = ago(ts(latest["created_at"]), utc_now())
     tail = f" · {when}" if when else ""
     return [
         hard_break(f"**{person['name']}**{person_marks(person)}"),
-        f"[“{text}”]({person['latest_url']}){tail}",
+        f"{text}{tail}",
         "",
     ]
 
@@ -2898,7 +3112,7 @@ def catch_record(person):
         "username": person["username"],
         "good": bool(person.get("good")),
         "stranger": bool(person.get("stranger")),
-        "text": snippet(latest.get("text")) or "Post",
+        "text": collapsed(full_text(latest)) or latest.get("text") or "Post",
         "url": person.get("latest_url") or "",
         "created_at": iso_utc(latest.get("created_at")),
         "avatar": avatar_url(person),
@@ -2951,9 +3165,9 @@ def greeting_rows(threads, waiting_rule=None, owner_replied_in=None):
             "good": bool(thread.get("good")),
             "stranger": bool(thread.get("stranger")),
             "kind": item.get("kind") or "reply",
-            "text": snippet(item.get("text")) or "Post",
+            "text": item.get("text") or "Post",
             "url": item.get("url") or "",
-            "on_text": snippet(item.get("on_text") or ""),
+            "on_text": item.get("on_text") or "",
             "created_at": iso_utc(created),
             "replied": replied,
             "avatar": avatar_url(thread),
@@ -3026,15 +3240,18 @@ def greeting_lines(row, now=None):
         when = ago(ts(row["created_at"]), utc_now())
     kind = "Quote" if row.get("kind") == "quote" else "Reply"
     name = f"**[{row['name']}](https://x.com/{row['username']})**{person_marks(row)}"
-    text = row.get("text") or "Post"
     url = (row.get("url") or "").strip()
-    preview = f"[“{text}”]({url})" if url else f"“{text}”"
+    preview = linked_quote(row.get("text"), url)
     if when:
         preview += f" · {when}"
     lines = [hard_break(f"{name} · {kind} · {greeting_status(row)}"), preview]
     if row.get("on_text"):
         lines[-1] = hard_break(lines[-1])
-        lines.append(f"on “{row['on_text']}”")
+        shown = quote_for_layout(row["on_text"])
+        if shown is None:
+            lines.append("on your post")
+        else:
+            lines.append(f"on “{shown}”")
     lines.append("")
     return lines
 
@@ -3207,6 +3424,13 @@ def write_chat_report(activity, path, handle, since, now, label, top=10, items_p
     }
 
 
+def _reply_reason_tail(text):
+    preview = quote_for_layout(text)
+    if not preview:
+        return ""
+    return f": {preview}"
+
+
 def load_open_status(path):
     previous = {}
     if not path or not os.path.isfile(path):
@@ -3261,12 +3485,14 @@ def open_item_rows(data, activity, thanks, handle, waiting_rule=None):
         add(
             "first_reply",
             row.get("username"),
-            "Waiting on a first reply" + (f": {row['text']}" if row.get("text") else ""),
+            "Waiting on a first reply" + _reply_reason_tail(row.get("text")),
             row.get("url") or f"https://x.com/{row.get('username')}",
         )
     for person in activity.get("catch_up") or []:
         latest = person.get("latest") or {}
-        preview = snippet(latest.get("text")) if latest else ""
+        preview = quote_for_layout(latest.get("text")) if latest else ""
+        if preview is None:
+            preview = ""
         add(
             "catch_up",
             person.get("username"),
@@ -3468,7 +3694,8 @@ def render_report(activity, path, handle, since, now, label, top=10, thanks=None
         add(28, empty_catch)
     for person in activity["catch_up"]:
         latest = person["latest"]
-        text = snippet(latest.get("text")) if latest else "No latest post saved."
+        shown = quote_for_layout(latest.get("text")) if latest else ""
+        text = READ_THE_POST if shown is None else (shown or "No latest post saved.")
         lines = wrap_text(dummy, text, body_font, inner - 70)
         block_h = 36 + 22 * len(lines) + 8
 
@@ -3511,8 +3738,12 @@ def render_report(activity, path, handle, since, now, label, top=10, thanks=None
             kind_color = blue if item["kind"] == "reply" else purple
             state = "Replied" if item["replied"] else "Not replied yet"
             state_color = ok if item["replied"] else orange
-            body_lines = wrap_text(dummy, item["text"], body_font, inner - 150)
-            on_lines = wrap_text(dummy, "on your post: “" + item["on_text"] + "”", small_font, inner - 80)
+            shown = quote_for_layout(item["text"])
+            body = READ_THE_POST if shown is None else shown
+            on_shown = quote_for_layout(item["on_text"])
+            on_body = "on your post" if on_shown is None else "on your post: “" + on_shown + "”"
+            body_lines = wrap_text(dummy, body, body_font, inner - 150)
+            on_lines = wrap_text(dummy, on_body, small_font, inner - 80)
             block_h = 36 + 22 * len(body_lines) + 20 * len(on_lines) + 36
 
             def paint_item(_draw, _img, y, item=item, kind=kind, kind_color=kind_color,
@@ -3616,7 +3847,8 @@ def extra_sections(data, since, now, handle, top, like_weight, reply_weight, per
             if is_owner_original_post(post):
                 likes = sum(1 for uid in data.likes.get(pid, []) if not hidden_user(data, uid))
             reposts = sum(1 for uid in data.reposts.get(pid, []) if not hidden_user(data, uid))
-            text = snippet(post.get("text")) or "Post"
+            shown = quote_for_layout(full_text(post))
+            text = READ_THE_POST if shown is None else (shown or "Post")
             lines.append(
                 f"- {when.strftime('%Y-%m-%d %H:%M UTC')} — {text} — "
                 f"{likes} likes, {reposts} reposts — https://x.com/{handle}/status/{pid}"
@@ -3935,6 +4167,8 @@ def main():
             open_item_rows(data, activity, thanks, cfg["handle"], waiting_rule),
             load_open_status(open_path),
         )
+        reply_path = os.path.join(args.out, "reply_texts.csv")
+        write_reply_texts(reply_path, reply_text_rows(data, since, now, cfg["handle"]))
         if key == "week":
             with open(thanks_path, "a", encoding="utf-8") as fh:
                 fh.write("\n" + WEEKLY_FEEDBACK + "\n")
@@ -3977,6 +4211,7 @@ def main():
             "thanks_md": thanks_path,
             "more_json": more_path,
             "open_items": open_path,
+            "reply_texts": reply_path,
             "more_counts": {name: len(rows) for name, rows in more.items()},
             "thank_you": thanks,
             "notes": fetch_notes,

@@ -78,9 +78,12 @@ def flower_item(row):
 
 def catch_item(person):
     latest = person.get("latest") or {}
-    text = xn.snippet(latest.get("text")) or "Post"
+    shown = xn.quote_for_layout(xn.full_text(latest) or latest.get("text"))
     url = (person.get("latest_url") or "").strip()
-    preview = part(quoted(text), url or None)
+    if shown is None:
+        preview = part(xn.READ_THE_POST, url or None)
+    else:
+        preview = part(quoted(shown or "Post"), url or None)
     when = age_suffix(latest.get("created_at"))
     parts = [preview]
     if when:
@@ -97,15 +100,22 @@ def greeting_item(row):
     status = xn.greeting_status(row)
     marks = xn.person_marks(row)
     name = [part(row["name"], profile_url(row)), part(f"{marks} · {kind} · {status}")]
-    text = row.get("text") or "Post"
+    shown = xn.quote_for_layout(row.get("text"))
     url = (row.get("url") or "").strip()
-    preview = [part(quoted(text), url or None)]
+    if shown is None:
+        preview = [part(xn.READ_THE_POST, url or None)]
+    else:
+        preview = [part(quoted(shown or "Post"), url or None)]
     when = age_suffix(row.get("created_at"))
     if when:
         preview.append(part(when))
     lines = [{"parts": name}, {"parts": preview}]
     if row.get("on_text"):
-        lines.append({"parts": [part(f"on {quoted(row['on_text'])}")]})
+        on_shown = xn.quote_for_layout(row["on_text"])
+        if on_shown is None:
+            lines.append({"parts": [part("on your post")]})
+        else:
+            lines.append({"parts": [part(f"on {quoted(on_shown)}")]})
     return {"lines": lines}
 
 

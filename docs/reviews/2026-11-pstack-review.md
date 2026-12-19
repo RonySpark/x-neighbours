@@ -50,9 +50,9 @@ The four offline commands in `.github/workflows/tests.yml` also exited 0. Each o
 
 ### 4. A saved page with `next_token` is treated as finished
 
-**Evidence.** `Data` loads `posts_*.json` and `likes_*.json` and never reads `meta`. A likes file with `next_token` set, `like_count` 2, and two saved users produced a likes total of 2 and no note about another page. `git grep next_token` on this tree's Python files finds nothing. Upstream mentions `next_token` only inside a prompt string at `x_neighbours.py:814`, not in the loader. `skills/x-neighbours/SKILL.md` tells the bot to keep paging until `next_token` is absent, including at lines 20, 75, and 110.
+**Evidence.** `Data` loads `posts_*.json` and `likes_*.json` and never reads `meta`. A likes file with `next_token` set, `like_count` 2, and two saved users produced a likes total of 2 and no note about another page. A likes file with `like_count` 3, three saved users, and `next_token` set produced a likes total of 3 and no note. A mentions file with `next_token` set counted one reply and added no note. A latest file whose only original was already liked, with `next_token` still set, left What's new empty and printed "You're all caught up with your good neighbours". `git grep next_token` on this tree's Python files finds nothing. Upstream mentions `next_token` only inside a prompt string at `x_neighbours.py:814`, not in the loader. `skills/x-neighbours/SKILL.md` tells the bot to keep paging until `next_token` is absent, including at lines 20, 75, and 110.
 
-**Why.** The runbook repeats the rule and the loader cannot see it. A short page whose public count matches the saved rows looks complete. The 80% truncation note does not fire for a one-row gap, and it never fires from the token.
+**Why.** The runbook repeats the rule and the loader cannot see it. A short page whose public count matches the saved rows looks complete. The 80% truncation note does not fire for a one-row gap, and it never fires from the token. The caught-up line is then false, because the next latest page was not read.
 
 **Smallest fix.** While loading, if `meta.next_token` is present, add a report note that names the file. Test a likes file whose token is set and whose saved rows equal `like_count`.
 
@@ -168,6 +168,70 @@ The four offline commands in `.github/workflows/tests.yml` also exited 0. Each o
 
 **Size.** S. **Engineering.** **Upstream-worthy** for the unread list. The `window` test is on this fork's tests.
 
+## Second pass
+
+These five were reproduced after the first list. Each says where it sits. Items 1 to 15 keep their numbers.
+
+### 16. A stale latest file is noted only for people already in What's new
+
+Sits after item 4.
+
+**Evidence.** `saved_read_notes` is called with the What's new ids only (`x_neighbours.py:3290`). A liker whose `latest_` file is three days older, and contains only a reply, is not in What's new. The notes list was empty and the like total was 1. The same note does fire when that file contains an original, which is the case in `tests/test_saved_reads.py`. `skills/x-neighbours/SKILL.md` line 178 says a file from a previous day is stale and must be fetched again. `saved_read_notes` is not on upstream.
+
+**Why.** The bot learns whom to refetch from that note. A liker with an old reply-only page was scored, and the note stays quiet, so a newer original on the next page is never requested.
+
+**Smallest fix.** Pass the Flowers ids, not only the What's new ids. Test a liker whose latest file is old and has no original.
+
+**Size.** S. **Engineering.** **Fork-only.**
+
+### 17. The per-post section counts a like on a plain repost
+
+Sits after item 5.
+
+**Evidence.** A post whose text starts with `RT @` and has a `retweeted` reference. The header likes total was 0. With `--per-post`, the per-post line reported 1 like. `build_activity` skips `is_plain_repost` at `x_neighbours.py:2050`. `extra_sections` around `x_neighbours.py:3072` does not. Upstream has `extra_sections` and does not define `is_plain_repost`.
+
+**Why.** The two sections of one report disagree. The runbook says a plain repost does not count. `--per-post` is off unless asked for, so this shows up only on that run.
+
+**Smallest fix.** Skip `is_plain_repost` in `extra_sections`. Test the header and the per-post line on the same post.
+
+**Size.** S. **Engineering.** **Fork-only.**
+
+### 18. A repost counts as an original day in the analytics streak
+
+Sits after item 8.
+
+**Evidence.** `content_analytics.is_original` returns true for text that starts with `RT @`. A one-row export of that text produced a streak of 1 day, and the markdown said "Streak: 1 Adelaide days in a row with an original post." `classify_post` marks a post original when the text does not start with `@`. `x_neighbours.is_plain_repost` already rejects the `RT @` prefix. This module is not on upstream.
+
+**Why.** The streak is the count of original posting days. A repost is not one.
+
+**Smallest fix.** Use the same plain-repost rule before counting a day. Test that text.
+
+**Size.** S. **Engineering.** **Fork-only.**
+
+### 19. An unfollow with no username is reported as none
+
+Sits after item 9.
+
+**Evidence.** One snapshot user had an id and no username, and was absent from the next day's file. `unfollow_lines` printed "No unfollows in this stretch." A name is kept only when `username` is non-empty (`x_neighbours.py:2576`). When that person is the only departure, the group stays empty. This function is not on upstream.
+
+**Why.** A missing name is not the same as nobody leaving.
+
+**Smallest fix.** Count the id. Print the username when it exists, and "unknown" when it does not.
+
+**Size.** S. **Engineering.** **Fork-only.**
+
+### 20. Likes-only and replies-only pictures use the neighbours subtitle
+
+Sits after item 11. The default report mode is both, so this is off the usual path.
+
+**Evidence.** `main` passes `SUBTITLES["both"]` into `draw_circle` at `x_neighbours.py:3273`. A likes run and a replies run both passed "Top neighbours of the last 24 hours". `SUBTITLES["likes"]["day"]` is "Top likers of the last 24 hours". The replies entry is "Top repliers of the last 24 hours". Upstream hardcodes the same `"both"` key at `x_neighbours.py:2871`.
+
+**Why.** The other mode strings are already in the table. The picture never reads them.
+
+**Smallest fix.** Pass `SUBTITLES` for the report mode. Test likes and replies.
+
+**Size.** S. **Engineering.** **Upstream-worthy.**
+
 ## Checked and clear
 
 Invalid `likes_*.json` aborts the report. That path does not score the missing likers as a quiet zero.
@@ -179,3 +243,5 @@ The chat report shows five rows and puts the rest in the `more` JSON. That match
 The fictional samples under `examples/` and `tests/fixtures/` are the account-shaped data in git, apart from the locations in item 1.
 
 A `counts.csv` cell that contains `0` for following is a known zero. The "Now" line shows `0 following`. An empty cell stays off that line. That is the split the loader already makes.
+
+A later pass repeated the missing-count cases, the avatar GET, the new-follower sentence, the depth-2 score, the blank analytics cells, the welcome count, and the fixed account URL. Those runs match items 1, 2, 3, 5, 6, and 8.

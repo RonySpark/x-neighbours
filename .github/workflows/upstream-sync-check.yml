@@ -1,0 +1,27 @@
+name: Upstream sync check
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Upstream sync check
+    if: github.repository == 'RonySpark/x-neighbours'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch Skybatan/x-neighbours main
+        run: git fetch https://github.com/Skybatan/x-neighbours.git main:refs/remotes/upstream/main
+
+      - name: Check that HEAD contains upstream/main
+        run: python3 scripts/check_upstream_sync.py --upstream upstream/main --head HEAD

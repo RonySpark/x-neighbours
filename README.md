@@ -331,6 +331,8 @@ python3 -m unittest discover -s tests -v
 
 GitHub Actions runs `python3 -m unittest discover -s tests -v` and an offline report (the bundled fixtures under `tests/fixtures/offline` and the samples under `examples/`) on every pull request and on pushes to `main`. The job installs `requirements.txt`, including pandas. It does not call X and does not use secrets.
 
+On this fork, pull requests that target `main` also run `scripts/check_upstream_sync.py`. The job fetches `Skybatan/x-neighbours` `main` and fails when `HEAD` is missing any of those commits. `python3 scripts/check_upstream_sync.py --upstream upstream/main --head HEAD` prints the missing commit summaries.
+
 ## Content analytics
 
 A separate read-only script turns X Analytics CSV exports into a short Sunday paste-in. It does not call X. Put `content_*.csv` and `overview_*.csv` in a folder:
@@ -395,4 +397,5 @@ That writes `what_worked_week.md` and, with `--json`, `what_worked_week.json`. O
 | `examples/few/good_neighbours.json` | Fictional good neighbours list |
 | `examples/few/sample-report.md` | Sections 1–3 of a daily report from that list |
 | `examples/few/sample-thanks.md` | Section 4, the thank-you with no usernames |
+| `scripts/check_upstream_sync.py` | Fail a pull request when `HEAD` is missing commits from `Skybatan/x-neighbours` `main` |
 | `tests/` | Offline report check and chat-format tests |

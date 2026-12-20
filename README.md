@@ -266,7 +266,7 @@ On a Grok Bot, posts, mentions, reposts, quotes, and `get_posts_by_ids` are on t
 
 Stay around **30 calls a minute** and **1,000 calls a day**. Send independent reads in parallel batches of up to 12, and stay under 30 a minute.
 
-Likes, reposts, and quotes are one call per post. The shared budget is the liker budget in the runbook. The report notes a missing file for that budget.
+Likes, reposts, and quotes are one call per post. The shared budget is the liker budget in the runbook. The report notes a missing file for that budget. A missing public count is noted and is not treated as 0. `repost_count` is read from `retweet_count` when the saved page kept the API name.
 
 - Likers: original posts and quotes only. Never the owner's replies. The last 24 hours and `like_count` greater than 0, or days 2–7 and `like_count` at least 3. Weekly-only (no daily run that week): every original post or quote with that count above 0.
 - Reposts and quote posts: every post, including replies. The last 24 hours: every post with that count above 0. Days 2–7: only counts of 3 or more. Weekly-only: every count above 0. Keep paging while `next_token` is present. A page of 25 is not the end of the list.

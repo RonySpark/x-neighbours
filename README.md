@@ -1,6 +1,10 @@
 # X Neighbours
 
+<img src="assets/brand/logo.gif" alt="X Neighbours logo: a spinning smiling house with an amber X sign" width="128" height="128">
+
 [![Tests](https://github.com/RonySpark/x-neighbours/actions/workflows/tests.yml/badge.svg)](https://github.com/RonySpark/x-neighbours/actions/workflows/tests.yml)
+
+**Get the bot:** [X Neighbours on Grok Bot](https://x.ai/bot/4EusZ7MbVcCzNeYUmPi1p)
 
 X Neighbours helps a creator catch up with the people who replied, quoted, liked, and reposted. A bot does the reading on X. The script only reads the saved JSON. It does not follow, like, post, or send messages.
 
@@ -386,6 +390,8 @@ That writes `what_worked_week.md` and, with `--json`, `what_worked_week.json`. O
 | `founding/README.md` | How to point the waiver once a file exists |
 | `opted-out/` | Accounts removed from the global list |
 | `schemas/` | JSON shapes for a submission, the global list, and a release |
+| `assets/brand/` | Logo and bot icon, plus the design record |
+| `v4/` | v4 bot spec. A new install with no saved data starts at `v4/skills/x-neighbours-getting-started/SKILL.md` |
 | `examples/sample/` | Fictional data and generated avatars |
 | `docs/sample-report.png` | Sample report picture, fictional people |
 | `docs/sample-report.html` | HTML source for that picture |

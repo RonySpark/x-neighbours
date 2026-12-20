@@ -67,6 +67,17 @@ def parse_result(raw, src):
         sys.exit(f"could not parse JSON in {src} ({exc})")
 
 
+def page_has_more(data):
+    """True when meta names another page. The token itself stays off stdout."""
+    meta = data.get("meta") if isinstance(data, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    token = meta.get("next_token")
+    if token is None:
+        return False
+    return str(token).strip() != ""
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: python3 save_raw.py <tool-result-file> <name>")
@@ -84,8 +95,7 @@ def main():
         json.dump(data, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
     rows = data.get("data") or []
-    created = [row.get("created_at") for row in rows if isinstance(row, dict)]
-    print(stem, data.get("meta"), len(rows), created[-1] if created else None)
+    print(f"saved data/{stem}.json items={len(rows)} has_more={page_has_more(data)}")
 
 
 if __name__ == "__main__":

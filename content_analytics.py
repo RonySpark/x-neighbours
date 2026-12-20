@@ -316,10 +316,11 @@ def classify_post(text, keywords=None):
         labels.append("link")
     if re.match(r"\d+\s*/(?!\d)", stripped) or "🧵" in text:
         labels.append("thread")
-    if stripped.startswith("@"):
-        labels.append("reply")
-    else:
-        labels.append("original")
+    if not xn.is_plain_repost({"text": text}):
+        if stripped.startswith("@"):
+            labels.append("reply")
+        else:
+            labels.append("original")
     if "?" in re.sub(r"https?://\S+", "", text, flags=re.I):
         labels.append("question")
     length = len(text)
@@ -597,6 +598,8 @@ def funnel(posts, keywords=None):
 
 
 def is_original(text):
+    if xn.is_plain_repost({"text": text or ""}):
+        return False
     return "original" in classify_post(text, [])
 
 

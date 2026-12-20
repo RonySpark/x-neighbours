@@ -140,6 +140,16 @@ class ClassifyPostTest(unittest.TestCase):
         self.assertNotIn("thread", labels)
         self.assertIn("thread", ca.classify_post("1/ Three notes on posting", []))
 
+    def test_plain_rt_repost_is_not_an_original_post(self):
+        """Synthetic only. Text starting with RT @ is a plain repost, not an original."""
+        text = "RT @someone: a plain repost"
+        labels = ca.classify_post(text, [])
+        self.assertNotIn("original", labels)
+        self.assertNotIn("reply", labels)
+        self.assertFalse(ca.is_original(text))
+        self.assertTrue(ca.is_original("Just my own note."))
+        self.assertFalse(ca.is_original("@someone a reply"))
+
 
 def this_week_posts():
     data = ca.load_exports(FIXTURES)
@@ -387,6 +397,40 @@ class ConsistencyTest(unittest.TestCase):
         overview = pd.DataFrame()
         self.assertEqual(ca.latest_export_date(overview, content), date(2026, 11, 16))
         self.assertEqual(ca.consistency(overview, content)["streak"]["days"], 0)
+
+    def test_plain_rt_repost_does_not_count_as_an_original_streak_day(self):
+        """Synthetic only. A one-row RT @ export is not an original posting day."""
+        def row(day, text):
+            return {
+                "date": date(2026, 11, day),
+                "adelaide_date": date(2026, 11, day),
+                "posted_at": datetime(2026, 11, day, 12, tzinfo=timezone.utc),
+                "text": text,
+                "post_id": str(day),
+                "impressions": 10,
+                "engagements": 1,
+                "engagement_rate": 0.1,
+                "new_follows": 0,
+            }
+
+        overview = pd.DataFrame()
+        repost_only = pd.DataFrame([row(16, "RT @someone: a plain repost")])
+        self.assertEqual(ca.posting_streak(repost_only, date(2026, 11, 16))["days"], 0)
+        self.assertEqual(ca.consistency(overview, repost_only)["streak"]["days"], 0)
+        self.assertIsNone(ca.consistency(overview, repost_only)["streak"]["until"])
+
+        mixed = pd.DataFrame([
+            row(15, "Just my own note."),
+            row(16, "RT @someone: a plain repost"),
+        ])
+        self.assertEqual(ca.posting_streak(mixed, date(2026, 11, 16))["days"], 0)
+        self.assertEqual(ca.consistency(overview, mixed)["streak"]["days"], 0)
+
+        original_same_day = pd.DataFrame([
+            row(16, "RT @someone: a plain repost"),
+            row(16, "Just my own note."),
+        ])
+        self.assertEqual(ca.posting_streak(original_same_day, date(2026, 11, 16))["days"], 1)
 
 
 class ReportCliTest(unittest.TestCase):

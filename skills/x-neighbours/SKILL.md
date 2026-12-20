@@ -169,7 +169,7 @@ Skip a post you already saved likers for earlier the same day.
 
 ### 4. Reposts and quote posts
 
-Same count rule as likes, using `repost_count` and `quote_count`, and this one still includes the owner's replies. Last 24 hours: every post with that count above 0. Days 2–7: only counts of 3 or more. Skip a file you already saved. The reply skip is for likers only.
+Same count rule as likes, using `repost_count` and `quote_count`, and this one still includes the owner's replies. Last 24 hours: every post with that count above 0. Days 2–7: only counts of 3 or more. Skip a file you already saved. The reply skip is for likers only. When a saved page has `retweet_count` and no `repost_count`, read `retweet_count`. A missing public count is unknown, not 0. The report notes it.
 
 `get_posts_reposted_by` — `id` the post id, `max_results` 100 (the tool maximum; do not lower it), `user.fields=username,name,description,public_metrics,profile_image_url`. Save as `reposts_<postid>`.
 

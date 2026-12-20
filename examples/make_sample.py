@@ -286,6 +286,7 @@ def main():
                 "like_count": len(likers),
                 "reply_count": 0,
                 "repost_count": 0,
+                "quote_count": 0,
             },
         }
 
@@ -456,8 +457,12 @@ def main():
             "created_at": "2026-11-04T17:10:00Z",
             "text": "Thanks — this sample reply marks the note as answered.",
             "referenced_tweets": [{"type": "replied_to", "id": mention["id"]}],
-            "public_metrics": {"like_count": 0, "reply_count": 0, "repost_count": 0},
+            "public_metrics": {"like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0},
         })
+    quoted = {on_id for on_id, _author, _text, _created, _qid in quote_plan}
+    for post in posts:
+        if str(post["id"]) in quoted:
+            post["public_metrics"]["quote_count"] = 1
     dump("posts_1.json", {
         "_comment": note,
         "data": posts,
@@ -507,14 +512,14 @@ def write_few():
     posts = [
         {"id": "70001", "author_id": me_id, "created_at": "2026-11-04T09:00:00Z",
          "text": "Left a light on in the window.",
-         "public_metrics": {"like_count": 3, "reply_count": 1, "repost_count": 1}},
+         "public_metrics": {"like_count": 3, "reply_count": 1, "repost_count": 1, "quote_count": 0}},
         {"id": "70002", "author_id": me_id, "created_at": "2026-11-03T21:00:00Z",
          "text": "The street is quiet after rain.",
-         "public_metrics": {"like_count": 3, "reply_count": 1, "repost_count": 0}},
+         "public_metrics": {"like_count": 3, "reply_count": 1, "repost_count": 0, "quote_count": 1}},
         {"id": "89001", "author_id": me_id, "created_at": "2026-11-04T12:00:00Z",
          "text": "Glad the light helped.",
          "referenced_tweets": [{"type": "replied_to", "id": "71001"}],
-         "public_metrics": {"like_count": 0, "reply_count": 0, "repost_count": 0}},
+         "public_metrics": {"like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0}},
     ]
     save("posts_1.json", {"_comment": note, "data": posts,
                           "includes": {"users": [public_user(me)]}, "meta": {"result_count": len(posts)}})

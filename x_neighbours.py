@@ -547,7 +547,7 @@ class Data:
             if post is not None and not is_owner_original_post(post):
                 continue
             want = like_count(post or {})
-            if want > len(ids):
+            if want is not None and want > len(ids):
                 self.likes_truncated.append((pid, len(ids), want))
         self._load_user_lists("reposts_*.json", self.reposts, "reposts_<post id>")
         self._load_quotes()
@@ -981,7 +981,7 @@ def should_fetch_likers(post, now):
         return False
     likes = like_count(post)
     created = post.get("created_at")
-    if not created:
+    if likes is None or not created:
         return False
     age = ts(now) - ts(created)
     if age.total_seconds() < 0:
@@ -1271,8 +1271,8 @@ def trial_plan(posts, limit=TRIAL_POST_COUNT, budget=TRIAL_READ_BUDGET, name=Non
     optional = []
     for index, post in enumerate(chosen):
         pid = str(post["id"])
-        metrics = post.get("public_metrics") or {}
-        if like_count(post) > 0:
+        likes = like_count(post)
+        if likes is not None and likes > 0:
             optional.append((0, index, {
                 "tool": "get_posts_liking_users",
                 "id": pid,
@@ -1280,7 +1280,8 @@ def trial_plan(posts, limit=TRIAL_POST_COUNT, budget=TRIAL_READ_BUDGET, name=Non
                 "purpose": "likers",
                 "max_results": 100,
             }))
-        if int(metrics.get("repost_count") or 0) > 0:
+        reposts = repost_count(post)
+        if reposts is not None and reposts > 0:
             optional.append((1, index, {
                 "tool": "get_posts_reposted_by",
                 "id": pid,
@@ -1288,7 +1289,8 @@ def trial_plan(posts, limit=TRIAL_POST_COUNT, budget=TRIAL_READ_BUDGET, name=Non
                 "purpose": "reposters",
                 "max_results": 100,
             }))
-        if int(metrics.get("quote_count") or 0) > 0:
+        quotes = quote_count(post)
+        if quotes is not None and quotes > 0:
             optional.append((2, index, {
                 "tool": "get_posts_quoted_posts",
                 "id": pid,
@@ -1301,13 +1303,12 @@ def trial_plan(posts, limit=TRIAL_POST_COUNT, budget=TRIAL_READ_BUDGET, name=Non
         add(call)
     summary = []
     for post in chosen:
-        metrics = post.get("public_metrics") or {}
         summary.append({
             "id": str(post["id"]),
             "created_at": iso_utc(post.get("created_at")),
             "like_count": like_count(post),
-            "repost_count": int(metrics.get("repost_count") or 0),
-            "quote_count": int(metrics.get("quote_count") or 0),
+            "repost_count": repost_count(post),
+            "quote_count": quote_count(post),
             "reply_count": reply_metric(post),
         })
     sequential = search_pages * SEARCH_PAGE_SECONDS
@@ -1364,16 +1365,40 @@ def included_posts(doc):
     return rows
 
 
+def public_metric(post, *keys):
+    """Return the first present public count, or None when it was not saved.
+
+    A real 0 stays 0. Missing public_metrics, or a missing field, is unknown.
+    """
+    if not isinstance(post, dict):
+        return None
+    metrics = post.get("public_metrics")
+    if not isinstance(metrics, dict):
+        return None
+    for key in keys:
+        if key not in metrics:
+            continue
+        value = metrics[key]
+        if value is None:
+            continue
+        return value
+    return None
+
+
 def like_count(post):
-    return (post.get("public_metrics") or {}).get("like_count", 0) or 0
+    return public_metric(post, "like_count")
 
 
 def repost_count(post):
-    return (post.get("public_metrics") or {}).get("repost_count", 0) or 0
+    return public_metric(post, "repost_count", "retweet_count")
 
 
 def quote_count(post):
-    return (post.get("public_metrics") or {}).get("quote_count", 0) or 0
+    return public_metric(post, "quote_count")
+
+
+def count_at_least(value, minimum):
+    return value is not None and value >= minimum
 
 
 # A saved list is short only at 10 or more and under 80% saved.
@@ -1395,18 +1420,25 @@ def saved_read_notes(data, since, now, scored_ids=()):
     days when the count is at least 3. Posts older than 7 days are not
     checked. A plain repost is not fetched. A file that is present is
     short when saved_list_is_short says so, for likers, reposters, and quotes.
+    A missing public count is noted and is not treated as zero.
     """
     recent = now - timedelta(hours=24)
     week = now - timedelta(days=7)
     missing_likes = 0
     missing_reposts = 0
     missing_quotes = 0
+    missing_public = 0
     short = []
     for post in data.posts.values():
         if is_plain_repost(post):
             continue
         if not data._in_window(post.get("created_at"), since, now):
             continue
+        likes = like_count(post)
+        reposts = repost_count(post)
+        quotes = quote_count(post)
+        if likes is None or reposts is None or quotes is None:
+            missing_public += 1
         when = ts(post["created_at"])
         if when >= recent:
             minimum = 1
@@ -1415,20 +1447,22 @@ def saved_read_notes(data, since, now, scored_ids=()):
         else:
             continue
         pid = str(post["id"])
-        if like_count(post) >= minimum and pid not in data.likes:
+        if count_at_least(likes, minimum) and pid not in data.likes:
             missing_likes += 1
-        if repost_count(post) >= minimum and pid not in data.reposts:
+        if count_at_least(reposts, minimum) and pid not in data.reposts:
             missing_reposts += 1
-        if quote_count(post) >= minimum and pid not in data.quotes:
+        if count_at_least(quotes, minimum) and pid not in data.quotes:
             missing_quotes += 1
         for label, present, have, want in (
-            ("likers", pid in data.likes, len(data.likes.get(pid, [])), like_count(post)),
-            ("reposters", pid in data.reposts, len(data.reposts.get(pid, [])), repost_count(post)),
-            ("quoters", pid in data.quotes, len(data.quotes.get(pid, [])), quote_count(post)),
+            ("likers", pid in data.likes, len(data.likes.get(pid, [])), likes),
+            ("reposters", pid in data.reposts, len(data.reposts.get(pid, [])), reposts),
+            ("quoters", pid in data.quotes, len(data.quotes.get(pid, [])), quotes),
         ):
-            if present and saved_list_is_short(have, want):
+            if present and want is not None and saved_list_is_short(have, want):
                 short.append((label, pid, have, want))
     lines = []
+    if missing_public:
+        lines.append(f"public counts missing for {missing_public} posts")
     if missing_likes:
         lines.append(f"likers not fetched for {missing_likes} posts with likes")
     if missing_reposts:
@@ -3955,11 +3989,17 @@ def extra_sections(data, since, now, handle, top, like_weight, reply_weight, per
             if is_owner_original_post(post):
                 likes = sum(1 for uid in data.likes.get(pid, []) if not hidden_user(data, uid))
             reposts = sum(1 for uid in data.reposts.get(pid, []) if not hidden_user(data, uid))
+            like_label = f"{likes} likes"
+            if is_owner_original_post(post) and like_count(post) is None and likes == 0:
+                like_label = "unknown likes"
+            repost_label = f"{reposts} reposts"
+            if repost_count(post) is None and reposts == 0:
+                repost_label = "unknown reposts"
             shown = quote_for_layout(full_text(post))
             text = READ_THE_POST if shown is None else (shown or "Post")
             lines.append(
                 f"- {when.strftime('%Y-%m-%d %H:%M UTC')} — {text} — "
-                f"{likes} likes, {reposts} reposts — https://x.com/{handle}/status/{pid}"
+                f"{like_label}, {repost_label} — https://x.com/{handle}/status/{pid}"
             )
         lines.append("")
     return "\n".join(lines)

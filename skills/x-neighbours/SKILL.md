@@ -187,7 +187,7 @@ Those files, plus replies already in `posts_*.json`, are how Catch up hides a po
 
 ### 6. Latest post for the catch-up list
 
-Read the good neighbours file first (see Good neighbours). If it lists people, fetch a latest page for each of them, at most 20, and do not also fetch the ranked ten. If the file is missing or the list is empty, pick at most 10 people with the highest quiet score in config (replies and quotes use `reply_weight`, likes use `like_weight`; do not tell the owner the numbers). For each person:
+Read the good neighbours file first (see Good neighbours). If it lists people, fetch a latest page for each of them (the whole list, or `good_neighbours_cap` people when that config key is a positive integer), and do not also fetch the ranked ten. If the file is missing or the list is empty, pick at most 10 people with the highest quiet score in config (replies and quotes use `reply_weight`, likes use `like_weight`; do not tell the owner the numbers). For each person:
 
 `get_users_posts`
 
@@ -393,7 +393,7 @@ The list is personal. Keep it outside the repo, in this bot's own persistent sto
 {"version":1,"neighbours":[{"id":"123","username":"ada","name":"Ada Brook","added":"2026-11-04"}]}
 ```
 
-Each person has `id`, `username`, `name`, and `added` as `YYYY-MM-DD`. No other fields. At most 20 people.
+Each person has `id`, `username`, `name`, and `added` as `YYYY-MM-DD`. No other fields. The list is uncapped unless `good_neighbours_cap` in config is a positive integer.
 
 The owner manages it in chat:
 
@@ -404,16 +404,16 @@ The owner manages it in chat:
 Edit the file with `good_neighbours.py`. Do not hand-edit it.
 
 ```bash
-python3 good_neighbours.py --file <path> add <handle> --id <id> --name "<name>"
-python3 good_neighbours.py --file <path> remove <handle>
-python3 good_neighbours.py --file <path> list
+python3 good_neighbours.py --file <path> --config config.json add <handle> --id <id> --name "<name>"
+python3 good_neighbours.py --file <path> --config config.json remove <handle>
+python3 good_neighbours.py --file <path> --config config.json list
 ```
 
-`add` is idempotent: someone already on the list stays as they are. The script refuses a 21st person. `remove` of someone who is not listed is a no-op.
+`add` is idempotent: someone already on the list stays as they are. When `good_neighbours_cap` is a positive integer, the script refuses another person once the list is that long. `remove` of someone who is not listed is a no-op. `--cap N` overrides config. `--cap 0` or a missing cap means uncapped.
 
 To add someone:
 
-1. If the list already has 20 people, say it is full and ask who to remove. Do not add.
+1. If `good_neighbours_cap` is a positive integer and the list already has that many people, say it is full and ask who to remove. Do not add.
 2. If this report's `suggest_good_neighbours` already has their id and name, use those. Otherwise look the handle up with the X plugin `get_users_by_username` (`usernames` set to that handle, `user.fields=id,name,username`). If there is no user, say so. Do not invent an id.
 3. Run `add` with the username, `--id`, and `--name`.
 4. Confirm with their name and @handle.

@@ -27,5 +27,6 @@
   "per_day": false,
   "timezone": "",
   "keyword_tags": ["Tesla", "Adelaide"],
-  "share_branch": ""
+  "share_branch": "",
+  "good_neighbours_cap": null
 }

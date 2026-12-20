@@ -236,7 +236,7 @@ def _parse_count_row(raw):
     try:
         day = date.fromisoformat((raw.get("date") or "").strip())
         followers_total = _required_count(raw, "followers_total")
-        followers_verified = _required_count(raw, "followers_verified")
+        followers_verified = _optional_count(raw, "followers_verified")
         following_total = _optional_count(raw, "following_total")
         mutuals = _optional_count(raw, "mutuals")
     except (TypeError, ValueError, AttributeError):
@@ -288,8 +288,10 @@ def counts_section_lines(rows):
     stamp = f"{latest['date'].day} {latest['date'].strftime('%b')}"
     now_bits = [
         f"{_fmt_count(latest['followers_total'])} followers",
-        f"{_fmt_count(latest['followers_verified'])} verified",
     ]
+    verified = latest.get("followers_verified")
+    if verified is not None:
+        now_bits.append(f"{_fmt_count(verified)} verified")
     now_ratio = None
     if _has_following(latest):
         now_ratio = _follow_ratio(latest)
@@ -311,8 +313,12 @@ def counts_section_lines(rows):
         then = rows[-(days + 1)]
         bits = [
             f"followers {_fmt_delta(latest['followers_total'] - then['followers_total'])}",
-            f"verified {_fmt_delta(latest['followers_verified'] - then['followers_verified'])}",
         ]
+        if (latest.get("followers_verified") is not None
+                and then.get("followers_verified") is not None):
+            bits.append(
+                f"verified {_fmt_delta(latest['followers_verified'] - then['followers_verified'])}"
+            )
         ratio = ""
         if _has_following(latest) and _has_following(then):
             bits.append(

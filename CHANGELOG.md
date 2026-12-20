@@ -8,6 +8,8 @@ python3 version.py
 
 ## Unreleased
 
+- The logo and bot icon are the spinning smiling house in [`assets/brand/`](assets/brand/). The design record is [`assets/brand/DESIGN.md`](assets/brand/DESIGN.md). The welcome tour sets the bot's picture to `assets/brand/logo.gif` when it is still the default.
+- The v4 bot spec lives under [`v4/`](v4/). A new install with no saved X Neighbours data follows [`v4/skills/x-neighbours-getting-started/SKILL.md`](v4/skills/x-neighbours-getting-started/SKILL.md). An install that already has `config.json`, `data/`, `good_neighbours.json`, or `state.json` stays on the v3 files.
 - A saved posts, mentions, likes, or latest series is noted as incomplete only when its last page still has `meta.next_token`. A finished `_p2` page clears that note, and What's new can say you are caught up.
 - A missing `like_count`, `repost_count`, or `quote_count` stays unknown. The report notes it, the per-post line does not print that unknown as 0, and `repost_count` falls back to `retweet_count`. A real 0 still counts as 0.
 - A `counts.csv` row with a blank `followers_verified` cell is kept. `--backfill-counts` leaves that row's following, mutuals, and blank verified count as they were. The trend skips a blank verified count instead of treating it as zero.

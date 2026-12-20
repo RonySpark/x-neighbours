@@ -1505,11 +1505,21 @@ def trial_plan(posts, limit=TRIAL_POST_COUNT, budget=TRIAL_READ_BUDGET, name=Non
     }
 
 
+def _canonical_ref_type(kind):
+    """Normalize a reference type: hyphens become underscores, quote becomes quoted."""
+    name = (kind or "").replace("-", "_").lower()
+    if name in ("quote", "quoted"):
+        return "quoted"
+    if name in ("reply", "replied_to"):
+        return "replied_to"
+    return name
+
+
 def referenced_ids(post, kind):
-    want = (kind or "").lower()
+    want = _canonical_ref_type(kind)
     found = []
     for ref in referenced(post):
-        if (ref.get("type") or "").lower() == want and ref.get("id"):
+        if _canonical_ref_type(ref.get("type")) == want and ref.get("id"):
             found.append(str(ref["id"]))
     return found
 

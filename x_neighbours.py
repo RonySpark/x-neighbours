@@ -3150,6 +3150,10 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
 
     groups = defaultdict(list)
     for item in items:
+        # Replies, waiting rows, and the page list first-level items.
+        # A reply labelled negative stays in scoring and is left out here.
+        if tone_of.get(str(item["id"])) == "negative":
+            continue
         groups[item["author_id"]].append(item)
     threads = []
     for uid, group in groups.items():

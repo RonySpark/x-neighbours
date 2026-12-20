@@ -259,13 +259,6 @@ def load_counts_csv(path):
     return rows
 
 
-def _required_count(raw, key):
-    text = str(raw.get(key, "")).strip()
-    if text == "":
-        raise ValueError(key)
-    return int(text)
-
-
 def _optional_count(raw, key):
     text = str(raw.get(key) or "").strip()
     if text == "":
@@ -276,7 +269,7 @@ def _optional_count(raw, key):
 def _parse_count_row(raw):
     try:
         day = date.fromisoformat((raw.get("date") or "").strip())
-        followers_total = _required_count(raw, "followers_total")
+        followers_total = _optional_count(raw, "followers_total")
         followers_verified = _optional_count(raw, "followers_verified")
         following_total = _optional_count(raw, "following_total")
         mutuals = _optional_count(raw, "mutuals")
@@ -291,19 +284,18 @@ def _parse_count_row(raw):
     }
 
 
-def _has_following(row):
-    return row.get("following_total") is not None
-
-
 def _follow_ratio(row):
     following = row.get("following_total")
-    if following is None or following <= 0:
+    followers = row.get("followers_total")
+    if following is None or following <= 0 or followers is None:
         return None
-    return row["followers_total"] / following
+    return followers / following
 
 
 def _fmt_count(n):
-    return f"{int(n or 0):,}"
+    if n is None:
+        return "unknown"
+    return f"{int(n):,}"
 
 
 def _fmt_ratio(value):
@@ -313,7 +305,9 @@ def _fmt_ratio(value):
 
 
 def _fmt_delta(n):
-    n = int(n or 0)
+    if n is None:
+        return "unknown"
+    n = int(n)
     if n > 0:
         return f"+{_fmt_count(n)}"
     if n < 0:
@@ -321,54 +315,72 @@ def _fmt_delta(n):
     return "0"
 
 
+def _count_stamp(day):
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def _now_metric(value, label):
+    return f"{_fmt_count(value)} {label}"
+
+
+def _metric_delta(latest, then, key):
+    now = latest.get(key)
+    before = then.get(key)
+    if now is None or before is None:
+        return None
+    return now - before
+
+
+def _ratio_text(row):
+    if row.get("followers_total") is None or row.get("following_total") is None:
+        return "unknown"
+    return _fmt_ratio(_follow_ratio(row))
+
+
 def counts_section_lines(rows):
     """Plain-text following vs followers trend. None or empty is one skip line."""
     if not rows:
         return ["No counts.csv in the snapshot folder."]
     latest = rows[-1]
-    stamp = f"{latest['date'].day} {latest['date'].strftime('%b')}"
+    stamp = _count_stamp(latest["date"])
+    mutuals = latest.get("mutuals")
+    if mutuals is None:
+        mutuals_bit = "unknown mutuals"
+    else:
+        noun = "mutual" if mutuals == 1 else "mutuals"
+        mutuals_bit = f"{_fmt_count(mutuals)} {noun}"
     now_bits = [
-        f"{_fmt_count(latest['followers_total'])} followers",
+        _now_metric(latest.get("followers_total"), "followers"),
+        _now_metric(latest.get("followers_verified"), "verified"),
+        _now_metric(latest.get("following_total"), "following"),
+        mutuals_bit,
+        f"ratio {_ratio_text(latest)}",
     ]
-    verified = latest.get("followers_verified")
-    if verified is not None:
-        now_bits.append(f"{_fmt_count(verified)} verified")
-    now_ratio = None
-    if _has_following(latest):
-        now_ratio = _follow_ratio(latest)
-        now_bits.append(f"{_fmt_count(latest['following_total'])} following")
-        mutuals = latest.get("mutuals")
-        if mutuals is not None:
-            noun = "mutual" if mutuals == 1 else "mutuals"
-            now_bits.append(f"{_fmt_count(mutuals)} {noun}")
-        now_bits.append(f"ratio {_fmt_ratio(now_ratio)}")
     lines = [
         "### Following vs followers",
         "",
         f"Now ({stamp}): " + " · ".join(now_bits),
     ]
+    by_date = {row["date"]: row for row in rows}
+    oldest = rows[0]["date"]
     for days in COUNT_WINDOWS:
-        if len(rows) < days + 1:
+        target = latest["date"] - timedelta(days=days)
+        if oldest > target:
             lines.append(f"{days} days: not enough history")
             continue
-        then = rows[-(days + 1)]
+        then = by_date.get(target)
+        if then is None:
+            lines.append(f"{days} days: no counts for {_count_stamp(target)}")
+            continue
         bits = [
-            f"followers {_fmt_delta(latest['followers_total'] - then['followers_total'])}",
+            f"followers {_fmt_delta(_metric_delta(latest, then, 'followers_total'))}",
+            f"verified {_fmt_delta(_metric_delta(latest, then, 'followers_verified'))}",
+            f"following {_fmt_delta(_metric_delta(latest, then, 'following_total'))}",
+            f"mutuals {_fmt_delta(_metric_delta(latest, then, 'mutuals'))}",
         ]
-        if (latest.get("followers_verified") is not None
-                and then.get("followers_verified") is not None):
-            bits.append(
-                f"verified {_fmt_delta(latest['followers_verified'] - then['followers_verified'])}"
-            )
-        ratio = ""
-        if _has_following(latest) and _has_following(then):
-            bits.append(
-                f"following {_fmt_delta(latest['following_total'] - then['following_total'])}"
-            )
-            if latest.get("mutuals") is not None and then.get("mutuals") is not None:
-                bits.append(f"mutuals {_fmt_delta(latest['mutuals'] - then['mutuals'])}")
-            then_ratio = _follow_ratio(then)
-            ratio = f". Ratio {_fmt_ratio(now_ratio)} now vs {_fmt_ratio(then_ratio)} then"
+        ratio = (
+            f". Ratio {_ratio_text(latest)} now vs {_ratio_text(then)} then"
+        )
         lines.append(f"{days} days: " + " · ".join(bits) + ratio)
     return lines
 

@@ -64,17 +64,23 @@ def load(pattern):
 
 
 def load_soft(pattern):
-    """Engagement files are optional. A missing or broken file is ignored."""
+    """Engagement files are optional. A missing file is ignored.
+
+    A file that cannot be read, or that is not JSON, is skipped. The skipped
+    names come back with the loaded documents so the report can name them.
+    """
     out = []
+    skipped = []
     for f in sorted(glob.glob(pattern)):
         try:
             with open(f, encoding="utf-8") as fh:
                 doc = json.load(fh)
         except (OSError, json.JSONDecodeError):
+            skipped.append(os.path.basename(f))
             continue
         if isinstance(doc, dict):
             out.append(doc)
-    return out
+    return out, skipped
 
 
 def page_has_next_token(doc):
@@ -532,6 +538,8 @@ class Data:
         self._expanded_posts = []
         self.likes_truncated = []
         self.incomplete_pages = []
+        self.skipped_engagement_files = []
+        self.engagement_complete = True
         self._paged_files = []
         for path, doc in load(os.path.join(data_dir, "posts_*.json")):
             self._remember_paged_file(path, doc)
@@ -839,9 +847,13 @@ class Data:
 
         Missing files leave the set empty apart from replies already in posts_*.json.
         Replies in my_posts_*.json also mark those ids answered.
+        A broken my_likes or my_posts file is skipped and named. The engagement
+        set is then incomplete.
         """
         my_posts = []
-        for doc in load_soft(os.path.join(self.data_dir, "my_posts_*.json")):
+        docs, skipped = load_soft(os.path.join(self.data_dir, "my_posts_*.json"))
+        self.skipped_engagement_files.extend(skipped)
+        for doc in docs:
             for raw in doc.get("data") or []:
                 if not isinstance(raw, dict):
                     continue
@@ -861,12 +873,15 @@ class Data:
             self._index_post(post)
             self._my_posts.append(post)
             self._add_owner_targets(post)
-        for doc in load_soft(os.path.join(self.data_dir, "my_likes_*.json")):
+        docs, skipped = load_soft(os.path.join(self.data_dir, "my_likes_*.json"))
+        self.skipped_engagement_files.extend(skipped)
+        for doc in docs:
             for post in doc.get("data") or []:
                 if isinstance(post, dict) and post.get("id") is not None:
                     self.engaged.add(str(post["id"]))
         for post in list(self.posts.values()) + self._my_posts:
             self._note_owner_reply(post)
+        self.engagement_complete = not self.skipped_engagement_files
 
     def _idset_from_docs(self, docs):
         found = set()
@@ -1538,6 +1553,7 @@ def saved_read_notes(data, since, now, scored_ids=()):
         lines.append(f"{label} look truncated for post {pid} (saved {have} of {want})")
     lines.extend(stale_latest_lines(data.data_dir, scored_ids))
     lines.extend(incomplete_page_lines(data))
+    lines.extend(skipped_engagement_lines(data))
     return lines
 
 
@@ -1546,6 +1562,14 @@ def incomplete_page_lines(data):
     return [
         f"saved page is incomplete: {name}"
         for name in getattr(data, "incomplete_pages", [])
+    ]
+
+
+def skipped_engagement_lines(data):
+    """Name each my_likes or my_posts file that load_soft skipped."""
+    return [
+        f"skipped broken file: {name}"
+        for name in getattr(data, "skipped_engagement_files", [])
     ]
 
 
@@ -3131,6 +3155,7 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             not catch_up
             and bool(good)
             and not any(name.startswith("latest_") for name in data.incomplete_pages)
+            and getattr(data, "engagement_complete", True)
         ),
         "owner_replied_in": getattr(data, "owner_replied_in", set()),
         "reply_rows": reply_rows,

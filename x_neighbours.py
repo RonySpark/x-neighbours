@@ -77,6 +77,19 @@ def load_soft(pattern):
     return out
 
 
+def page_has_next_token(doc):
+    """True when a saved page still names another page to fetch."""
+    if not isinstance(doc, dict):
+        return False
+    meta = doc.get("meta")
+    if not isinstance(meta, dict):
+        return False
+    token = meta.get("next_token")
+    if token is None:
+        return False
+    return str(token).strip() != ""
+
+
 DATE_JSON = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 SNAPSHOT_STALE_DAYS = 7
 COUNT_METRICS = (
@@ -490,7 +503,9 @@ class Data:
         self.owner_reply_ids = set()
         self._expanded_posts = []
         self.likes_truncated = []
-        for _, doc in load(os.path.join(data_dir, "posts_*.json")):
+        self.incomplete_pages = []
+        for path, doc in load(os.path.join(data_dir, "posts_*.json")):
+            self._note_incomplete_page(path, doc)
             for post in doc.get("data") or []:
                 if not post.get("id"):
                     continue
@@ -506,7 +521,8 @@ class Data:
                     self._note_owner_post(post, assume_owner=True)
             self._users((doc.get("includes") or {}).get("users") or [])
             self._expanded_posts.extend(included_posts(doc))
-        for _, doc in load(os.path.join(data_dir, "mentions_*.json")):
+        for path, doc in load(os.path.join(data_dir, "mentions_*.json")):
+            self._note_incomplete_page(path, doc)
             for mention in doc.get("data") or []:
                 mention = set_referenced(dict(mention))
                 mid = mention.get("id")
@@ -527,6 +543,7 @@ class Data:
             self._users((doc.get("includes") or {}).get("users") or [])
             self._expanded_posts.extend(included_posts(doc))
         for path, doc in load(os.path.join(data_dir, "likes_*.json")):
+            self._note_incomplete_page(path, doc)
             match = re.search(r"likes_(\d+)", os.path.basename(path))
             if not match:
                 raise SystemExit(f"liker file name must contain likes_<post id>: {path}")
@@ -571,6 +588,13 @@ class Data:
             # No following file means the first report did not load the list.
             # An empty file still counts as loaded.
             self.following_known = bool(glob.glob(os.path.join(self.data_dir, "following_*.json")))
+
+    def _note_incomplete_page(self, path, doc):
+        if not page_has_next_token(doc):
+            return
+        name = os.path.basename(path)
+        if name not in self.incomplete_pages:
+            self.incomplete_pages.append(name)
 
     def _index_post(self, post):
         if not isinstance(post, dict):
@@ -675,6 +699,7 @@ class Data:
 
     def _load_latest(self):
         for path, doc in load(os.path.join(self.data_dir, "latest_*.json")):
+            self._note_incomplete_page(path, doc)
             match = re.search(r"latest_(\d+)", os.path.basename(path))
             if not match:
                 continue
@@ -1438,7 +1463,16 @@ def saved_read_notes(data, since, now, scored_ids=()):
     for label, pid, have, want in short:
         lines.append(f"{label} look truncated for post {pid} (saved {have} of {want})")
     lines.extend(stale_latest_lines(data.data_dir, scored_ids))
+    lines.extend(incomplete_page_lines(data))
     return lines
+
+
+def incomplete_page_lines(data):
+    """Name each saved page that still has meta.next_token."""
+    return [
+        f"saved page is incomplete: {name}"
+        for name in getattr(data, "incomplete_pages", [])
+    ]
 
 
 def stale_latest_lines(data_dir, scored_ids):
@@ -3019,7 +3053,11 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
         "share_counts": share_counts,
         "has_good_neighbours": bool(good),
         "catch_hint": not good,
-        "all_caught_up": not catch_up and bool(good),
+        "all_caught_up": (
+            not catch_up
+            and bool(good)
+            and not any(name.startswith("latest_") for name in data.incomplete_pages)
+        ),
         "owner_replied_in": getattr(data, "owner_replied_in", set()),
         "reply_rows": reply_rows,
     }
@@ -4423,7 +4461,9 @@ def main():
             import good_neighbours_page
             gn_canvas = os.path.join(args.out, "good_neighbours.canvas.tsx")
             gn_model_path = os.path.join(args.out, "good_neighbours_page.json")
-            gn = good_neighbours_page.build_model(neighbours, activity["catch_up"])
+            gn = good_neighbours_page.build_model(
+                neighbours, activity["catch_up"],
+                caught_up=activity["all_caught_up"])
             good_neighbours_page.write_page(gn, gn_canvas, gn_model_path)
             output[key]["good_neighbours_page"] = good_neighbours_page.page_output(
                 gn, gn_canvas, gn_model_path)

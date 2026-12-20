@@ -8,6 +8,7 @@ python3 version.py
 
 ## Unreleased
 
+- A saved `posts_*.json`, `mentions_*.json`, `likes_*.json`, or `latest_*.json` page with `meta.next_token` set is noted as incomplete, and What's new does not say you are caught up while a latest page still has that token.
 - A `counts.csv` row with a blank `followers_verified` cell is kept. `--backfill-counts` leaves that row's following, mutuals, and blank verified count as they were. The trend skips a blank verified count instead of treating it as zero.
 - An optional `reply_tones.csv` (`post_id`, `tone`) changes the local score. A negative reply scores `negative_reply_weight` (default -3) instead of `reply_weight` and does not earn the mutual or owner-reply bonus. A reply that only addresses grok or other accounts scores 0. An unlabelled reply scores as neutral. The report notes how many replies have no label yet and does not print the weight or the labels. Negative replies are left out of the waiting rows in `open_items.csv`.
 - Each run writes `reply_texts.csv` beside the other outputs, one row per reply or quote to the owner. The text is `note_tweet.text` when that field is present. Report quotes show the full text. A quote longer than the layout is a link to the post instead of a cut line.

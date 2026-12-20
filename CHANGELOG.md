@@ -8,6 +8,7 @@ python3 version.py
 
 ## Unreleased
 
+- A missing `like_count`, `repost_count`, or `quote_count` stays unknown. The report notes it, the per-post line does not print that unknown as 0, and `repost_count` falls back to `retweet_count`. A real 0 still counts as 0.
 - An optional `reply_tones.csv` (`post_id`, `tone`) changes the local score. A negative reply scores `negative_reply_weight` (default -3) instead of `reply_weight` and does not earn the mutual or owner-reply bonus. A reply that only addresses grok or other accounts scores 0. An unlabelled reply scores as neutral. The report notes how many replies have no label yet and does not print the weight or the labels. Negative replies are left out of the waiting rows in `open_items.csv`.
 - Each run writes `reply_texts.csv` beside the other outputs, one row per reply or quote to the owner. The text is `note_tweet.text` when that field is present. Report quotes show the full text. A quote longer than the layout is a link to the post instead of a cut line.
 - A dated Echo follower snapshot may be a JSON list of users, or an object with a `followers` list. A bare list still loads. Anything else names the file and the two accepted shapes.

@@ -62,7 +62,7 @@ def _age(created_at):
     return " · " + xn.ago(xn.ts(created_at), xn.utc_now())
 
 
-def build_model(neighbours, catch_up):
+def build_model(neighbours, catch_up, caught_up=None):
     """Page model. `catch_up` is the report's good-neighbour catch-up rows."""
     people = _people(neighbours)
     posts = []
@@ -102,7 +102,7 @@ def build_model(neighbours, catch_up):
             {
                 "heading": "Latest posts",
                 "explainer": LATEST_EXPLAINER,
-                "preface": None if posts else CAUGHT_UP,
+                "preface": None if posts or caught_up is False else CAUGHT_UP,
                 "items": posts,
                 "footers": [],
             },
@@ -159,10 +159,9 @@ def page_output(model, canvas_path, model_path):
 def catch_up_for(data, neighbours, now):
     """Latest unengaged original for each person on the list, in list order."""
     since = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    activity = xn.build_activity(
+    return xn.build_activity(
         data, since, now, 10, 1, 3, "both", now, good_neighbours=neighbours,
     )
-    return activity["catch_up"]
 
 
 def main(argv=None):
@@ -186,7 +185,9 @@ def main(argv=None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     data = xn.Data(args.data, str(args.user_id))
-    model = build_model(neighbours, catch_up_for(data, neighbours, now))
+    activity = catch_up_for(data, neighbours, now)
+    model = build_model(
+        neighbours, activity["catch_up"], caught_up=activity["all_caught_up"])
     os.makedirs(args.out, exist_ok=True)
     canvas_path = os.path.join(args.out, "good_neighbours.canvas.tsx")
     model_path = os.path.join(args.out, "good_neighbours_page.json")

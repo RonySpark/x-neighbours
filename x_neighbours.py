@@ -77,6 +77,47 @@ def load_soft(pattern):
     return out
 
 
+def page_has_next_token(doc):
+    """True when a saved page still names another page to fetch."""
+    if not isinstance(doc, dict):
+        return False
+    meta = doc.get("meta")
+    if not isinstance(meta, dict):
+        return False
+    token = meta.get("next_token")
+    if token is None:
+        return False
+    return str(token).strip() != ""
+
+
+_PAGE_TAIL = re.compile(r"^(?P<stem>.+?)_(?:p|page)(?P<sub>\d+)$", re.I)
+_POSTS_OR_MENTIONS = re.compile(
+    r"^(?P<series>(?:posts|mentions)(?:_[a-z]+)?)_(?P<page>\d+)$"
+)
+_LIKES_OR_LATEST = re.compile(r"^(?P<series>(?:likes|latest)_\d+)$")
+
+
+def saved_page_series(filename):
+    """Group a saved file with the other pages of the same fetch.
+
+    posts_1 / posts_2 and mentions_day_1 / mentions_day_2 are one series.
+    likes_<id>_p2 and latest_<id>_p2 continue that id's first page.
+    """
+    stem = filename[:-5] if filename.endswith(".json") else filename
+    sub = 0
+    tail = _PAGE_TAIL.match(stem)
+    if tail:
+        stem = tail.group("stem")
+        sub = int(tail.group("sub"))
+    numbered = _POSTS_OR_MENTIONS.match(stem)
+    if numbered:
+        return numbered.group("series"), (int(numbered.group("page")), sub)
+    named = _LIKES_OR_LATEST.match(stem)
+    if named:
+        return named.group("series"), (sub or 1, 0)
+    return stem, (sub or 1, 0)
+
+
 DATE_JSON = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 SNAPSHOT_STALE_DAYS = 7
 COUNT_METRICS = (
@@ -490,7 +531,10 @@ class Data:
         self.owner_reply_ids = set()
         self._expanded_posts = []
         self.likes_truncated = []
-        for _, doc in load(os.path.join(data_dir, "posts_*.json")):
+        self.incomplete_pages = []
+        self._paged_files = []
+        for path, doc in load(os.path.join(data_dir, "posts_*.json")):
+            self._remember_paged_file(path, doc)
             for post in doc.get("data") or []:
                 if not post.get("id"):
                     continue
@@ -506,7 +550,8 @@ class Data:
                     self._note_owner_post(post, assume_owner=True)
             self._users((doc.get("includes") or {}).get("users") or [])
             self._expanded_posts.extend(included_posts(doc))
-        for _, doc in load(os.path.join(data_dir, "mentions_*.json")):
+        for path, doc in load(os.path.join(data_dir, "mentions_*.json")):
+            self._remember_paged_file(path, doc)
             for mention in doc.get("data") or []:
                 mention = set_referenced(dict(mention))
                 mid = mention.get("id")
@@ -527,6 +572,7 @@ class Data:
             self._users((doc.get("includes") or {}).get("users") or [])
             self._expanded_posts.extend(included_posts(doc))
         for path, doc in load(os.path.join(data_dir, "likes_*.json")):
+            self._remember_paged_file(path, doc)
             match = re.search(r"likes_(\d+)", os.path.basename(path))
             if not match:
                 raise SystemExit(f"liker file name must contain likes_<post id>: {path}")
@@ -552,6 +598,7 @@ class Data:
         self._load_user_lists("reposts_*.json", self.reposts, "reposts_<post id>")
         self._load_quotes()
         self._load_latest()
+        self._finish_incomplete_pages()
         self._load_engagement()
         if snapshot_dir:
             day, followers_doc, following_doc = load_echo_snapshot(snapshot_dir)
@@ -571,6 +618,23 @@ class Data:
             # No following file means the first report did not load the list.
             # An empty file still counts as loaded.
             self.following_known = bool(glob.glob(os.path.join(self.data_dir, "following_*.json")))
+
+    def _remember_paged_file(self, path, doc):
+        self._paged_files.append((path, doc))
+
+    def _finish_incomplete_pages(self):
+        """A series is unfinished only when its last saved page still has next_token."""
+        series = {}
+        for path, doc in self._paged_files:
+            key, order = saved_page_series(os.path.basename(path))
+            series.setdefault(key, []).append((order, path, doc))
+        unfinished = []
+        for pages in series.values():
+            pages.sort()
+            _order, path, doc = pages[-1]
+            if page_has_next_token(doc):
+                unfinished.append(os.path.basename(path))
+        self.incomplete_pages = sorted(unfinished)
 
     def _index_post(self, post):
         if not isinstance(post, dict):
@@ -675,6 +739,7 @@ class Data:
 
     def _load_latest(self):
         for path, doc in load(os.path.join(self.data_dir, "latest_*.json")):
+            self._remember_paged_file(path, doc)
             match = re.search(r"latest_(\d+)", os.path.basename(path))
             if not match:
                 continue
@@ -1472,7 +1537,16 @@ def saved_read_notes(data, since, now, scored_ids=()):
     for label, pid, have, want in short:
         lines.append(f"{label} look truncated for post {pid} (saved {have} of {want})")
     lines.extend(stale_latest_lines(data.data_dir, scored_ids))
+    lines.extend(incomplete_page_lines(data))
     return lines
+
+
+def incomplete_page_lines(data):
+    """Name the last saved page of each series that still has meta.next_token."""
+    return [
+        f"saved page is incomplete: {name}"
+        for name in getattr(data, "incomplete_pages", [])
+    ]
 
 
 def stale_latest_lines(data_dir, scored_ids):
@@ -3053,7 +3127,11 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
         "share_counts": share_counts,
         "has_good_neighbours": bool(good),
         "catch_hint": not good,
-        "all_caught_up": not catch_up and bool(good),
+        "all_caught_up": (
+            not catch_up
+            and bool(good)
+            and not any(name.startswith("latest_") for name in data.incomplete_pages)
+        ),
         "owner_replied_in": getattr(data, "owner_replied_in", set()),
         "reply_rows": reply_rows,
     }
@@ -4463,7 +4541,9 @@ def main():
             import good_neighbours_page
             gn_canvas = os.path.join(args.out, "good_neighbours.canvas.tsx")
             gn_model_path = os.path.join(args.out, "good_neighbours_page.json")
-            gn = good_neighbours_page.build_model(neighbours, activity["catch_up"])
+            gn = good_neighbours_page.build_model(
+                neighbours, activity["catch_up"],
+                caught_up=activity["all_caught_up"])
             good_neighbours_page.write_page(gn, gn_canvas, gn_model_path)
             output[key]["good_neighbours_page"] = good_neighbours_page.page_output(
                 gn, gn_canvas, gn_model_path)

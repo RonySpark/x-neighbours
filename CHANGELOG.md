@@ -8,6 +8,7 @@ python3 version.py
 
 ## Unreleased
 
+- A saved posts, mentions, likes, or latest series is noted as incomplete only when its last page still has `meta.next_token`. A finished `_p2` page clears that note, and What's new can say you are caught up.
 - A missing `like_count`, `repost_count`, or `quote_count` stays unknown. The report notes it, the per-post line does not print that unknown as 0, and `repost_count` falls back to `retweet_count`. A real 0 still counts as 0.
 - A `counts.csv` row with a blank `followers_verified` cell is kept. `--backfill-counts` leaves that row's following, mutuals, and blank verified count as they were. The trend skips a blank verified count instead of treating it as zero.
 - An optional `reply_tones.csv` (`post_id`, `tone`) changes the local score. A negative reply scores `negative_reply_weight` (default -3) instead of `reply_weight` and does not earn the mutual or owner-reply bonus. A reply that only addresses grok or other accounts scores 0. An unlabelled reply scores as neutral. The report notes how many replies have no label yet and does not print the weight or the labels. Negative replies are left out of the waiting rows in `open_items.csv`.

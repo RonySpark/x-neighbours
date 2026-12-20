@@ -17,7 +17,9 @@ It reads raw JSON saved from X tool calls (see README.md) in the data folder:
   config snapshot_dir). Newest YYYY-MM-DD.json is either a JSON list of
   follower user objects, or an object with a followers list
   ({"date": "...", "followers": [...]}). following/YYYY-MM-DD.json is an
-  id-to-user dict. Missing following/ for that date leaves following empty.
+  id-to-user dict. If that file is missing, pages/YYYY-MM-DD/following_*.json
+  then pages/following/YYYY-MM-DD/*.json are merged. Missing following across
+  those places leaves following empty.
   counts.csv is daily totals; a missing file skips the trend section with
   one line.
 
@@ -177,8 +179,72 @@ def echo_follower_list(payload, path):
     )
 
 
+def following_page_users(payload):
+    """Users from one following page, or None when the shape is not usable.
+
+    A page may be {"data": [...]}, a JSON list of user objects, or an
+    {id: user} dict. Entries without an id are skipped.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+        rows = payload["data"]
+    elif isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        rows = payload.values()
+    else:
+        return None
+    users = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("id") not in (None, ""):
+            users.append(row)
+    return users
+
+
+def load_following_pages(paths):
+    """Merge following page files into an {id: user} dict.
+
+    Unreadable or invalid files are skipped. None when no file could be read.
+    """
+    merged = {}
+    read_any = False
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        users = following_page_users(payload)
+        if users is None:
+            continue
+        read_any = True
+        for user in users:
+            merged[str(user["id"])] = user
+    if not read_any:
+        return None
+    return merged
+
+
+def following_page_paths(folder, day):
+    """Following page files for day, first pages/<day>/ then pages/following/<day>/."""
+    first = [
+        path for path in sorted(glob.glob(os.path.join(folder, "pages", day, "following_*.json")))
+        if os.path.isfile(path)
+    ]
+    if first:
+        return first
+    return [
+        path for path in sorted(glob.glob(os.path.join(folder, "pages", "following", day, "*.json")))
+        if os.path.isfile(path)
+    ]
+
+
 def load_echo_snapshot(folder):
-    """Newest Echo daily snapshot as (date, followers_doc, following_doc or None)."""
+    """Newest Echo daily snapshot as (date, followers_doc, following_doc or None).
+
+    following/<day>.json is used when present. Otherwise following pages for
+    that day are merged. following_doc is None when no following file could
+    be read.
+    """
     day = newest_snapshot_date(folder)
     followers_path = os.path.join(folder, f"{day}.json")
     loaded = load(followers_path)
@@ -193,6 +259,10 @@ def load_echo_snapshot(folder):
         if not isinstance(following_payload, dict):
             raise SystemExit(f"{following_path} must be a JSON object of id to user")
         following_doc = as_idset_doc(following_payload)
+    else:
+        merged = load_following_pages(following_page_paths(folder, day))
+        if merged is not None:
+            following_doc = as_idset_doc(merged)
     return day, as_idset_doc(payload), following_doc
 
 
@@ -4143,7 +4213,7 @@ def main():
     parser.add_argument("--data", default=os.path.join(here, "data"))
     parser.add_argument(
         "--snapshot-dir", dest="snapshot_dir",
-        help="Echo daily snapshot folder (YYYY-MM-DD.json follower list or {followers}, following/YYYY-MM-DD.json)")
+        help="Echo daily snapshot folder (YYYY-MM-DD.json follower list or {followers}, following/YYYY-MM-DD.json, or following page files)")
     parser.add_argument(
         "--backfill-counts", action="store_true",
         help="add missing counts.csv rows from follower snapshots, then exit")

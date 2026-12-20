@@ -139,6 +139,54 @@ class CountsBackfillTest(unittest.TestCase):
         self.assertNotIn("following", text.split("7 days:", 1)[1])
         self.assertNotIn("0 following", text)
 
+    def test_blank_followers_verified_row_is_loaded(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-blank-verified-")
+        path = os.path.join(folder, "counts.csv")
+        write_counts(path, [{
+            "date": "2026-12-02",
+            "followers_total": 12,
+            "followers_verified": "",
+            "following_total": 8,
+            "mutuals": 3,
+        }])
+        loaded = xn.load_counts_csv(path)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["date"], date(2026, 12, 2))
+        self.assertEqual(loaded[0]["followers_total"], 12)
+        self.assertIsNone(loaded[0]["followers_verified"])
+        self.assertEqual(loaded[0]["following_total"], 8)
+        self.assertEqual(loaded[0]["mutuals"], 3)
+        text = "\n".join(xn.counts_section_lines(loaded))
+        self.assertIn("Now (2 Dec): 12 followers · 8 following · 3 mutuals · ratio 1.50", text)
+        self.assertNotIn("0 verified", text)
+        self.assertNotIn("verified", text)
+
+    def test_backfill_keeps_blank_verified_and_recorded_following(self):
+        folder = tempfile.mkdtemp(prefix="xn-backfill-blank-verified-")
+        dump(os.path.join(folder, "2026-12-02.json"), [
+            user("a", "alice", True),
+            user("b", "bob", False),
+        ])
+        path = os.path.join(folder, "counts.csv")
+        write_counts(path, [{
+            "date": "2026-12-02",
+            "followers_total": 12,
+            "followers_verified": "",
+            "following_total": 8,
+            "mutuals": 3,
+        }])
+        result = run_backfill(folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(path, newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(rows, [{
+            "date": "2026-12-02",
+            "followers_total": "12",
+            "followers_verified": "",
+            "following_total": "8",
+            "mutuals": "3",
+        }])
+
 
 if __name__ == "__main__":
     unittest.main()

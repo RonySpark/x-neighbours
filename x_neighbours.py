@@ -2803,6 +2803,9 @@ def thread_reply_credit(data, replies, since, until, reply_weight, factor, bonus
             continue
         if not data._in_window(post.get("created_at"), since, until):
             continue
+        # A missing parent id cannot prove depth. Do not guess depth 2.
+        if reply_parent_id(post) is None:
+            continue
         found = place(pid, set())
         if not found:
             continue
@@ -2894,6 +2897,7 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
 
     owner_posts = data.owner_post_ids()
     thread_replies = []
+    missing_parent = 0
     starters = data.owner_original_ids
 
     def in_scope(post, parent):
@@ -2923,7 +2927,9 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             add_item("quote", mention, author, quoted)
         elif str(mention.get("in_reply_to_user_id") or "") == str(data.me):
             if in_scope(mention, None):
-                thread_replies.append(mention)
+                # No parent id: do not invent thread credit. Note it on the report.
+                if data._in_window(mention.get("created_at"), since, until):
+                    missing_parent += 1
     for pid, quotes in data.quotes.items():
         for quote in quotes:
             parent = next(iter(referenced_ids(quote, "replied_to")), None)
@@ -3168,6 +3174,9 @@ def build_activity(data, since, until, top, like_weight, reply_weight, mode, now
             and bool(good)
             and not any(name.startswith("latest_") for name in data.incomplete_pages)
             and getattr(data, "engagement_complete", True)
+        ),
+        "notes": (
+            ["mention had no parent id"] if missing_parent else []
         ),
         "owner_replied_in": getattr(data, "owner_replied_in", set()),
         "reply_rows": reply_rows,
@@ -4421,6 +4430,7 @@ def main():
         label_note = unlabelled_note(len(missing_labels))
         if label_note:
             fetch_notes.append(label_note)
+        fetch_notes.extend(activity.get("notes") or [])
         intro = (
             trial_intro(len(trial_ids or []), name=cfg.get("name"), handle=cfg.get("handle"))
             if key == "first" else None)

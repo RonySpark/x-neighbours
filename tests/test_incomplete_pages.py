@@ -156,6 +156,103 @@ class IncompletePageNotesTest(unittest.TestCase):
             [],
         )
 
+    def test_finished_p2_page_clears_the_note_and_allows_caught_up(self):
+        liked = "6011"
+        later = "6012"
+
+        def prepare(folder):
+            dump(folder, "posts_1.json", {
+                "data": [post("10", "2026-11-16T08:00:00Z", likes=1)],
+                "includes": {"users": [user("1", "owner")]},
+            })
+            dump(folder, "likes_10.json", {
+                "data": [user("601", "done_yard")],
+            })
+            dump(folder, "latest_601.json", {
+                "data": [post(
+                    liked, "2026-11-16T09:00:00Z",
+                    text="Liked and done.", author="601",
+                )],
+                "includes": {"users": [user("601", "done_yard")]},
+                "meta": {"result_count": 1, "next_token": "page-two"},
+            })
+            dump(folder, "latest_601_p2.json", {
+                "data": [post(
+                    later, "2026-11-16T08:00:00Z",
+                    text="Also already liked.", author="601",
+                )],
+                "includes": {"users": [user("601", "done_yard")]},
+                "meta": {"result_count": 1},
+            })
+            dump(folder, "my_likes_1.json", {
+                "data": [{"id": liked}, {"id": later}],
+            })
+
+        report, payload = run_report(
+            prepare,
+            good_neighbours=[{"id": "601", "username": "done_yard", "name": "Done Yard"}],
+        )
+        self.assertNotIn(INCOMPLETE, report)
+        self.assertEqual(
+            [note for note in payload["notes"] if INCOMPLETE in note],
+            [],
+        )
+        self.assertIn("You're all caught up with your good neighbours", report)
+
+    def test_unfinished_p2_page_is_named_and_blocks_caught_up(self):
+        liked = "6011"
+        later = "6012"
+
+        def prepare(folder):
+            dump(folder, "posts_1.json", {
+                "data": [post("10", "2026-11-16T08:00:00Z", likes=1)],
+                "includes": {"users": [user("1", "owner")]},
+            })
+            dump(folder, "likes_10.json", {
+                "data": [user("601", "done_yard")],
+            })
+            dump(folder, "latest_601.json", {
+                "data": [post(
+                    liked, "2026-11-16T09:00:00Z",
+                    text="Liked and done.", author="601",
+                )],
+                "includes": {"users": [user("601", "done_yard")]},
+                "meta": {"result_count": 1, "next_token": "page-two"},
+            })
+            dump(folder, "latest_601_p2.json", {
+                "data": [post(
+                    later, "2026-11-16T08:00:00Z",
+                    text="Also already liked.", author="601",
+                )],
+                "includes": {"users": [user("601", "done_yard")]},
+                "meta": {"result_count": 1, "next_token": "page-three"},
+            })
+            dump(folder, "my_likes_1.json", {
+                "data": [{"id": liked}, {"id": later}],
+            })
+
+        report, payload = run_report(
+            prepare,
+            good_neighbours=[{"id": "601", "username": "done_yard", "name": "Done Yard"}],
+        )
+        self.assertNotIn("You're all caught up with your good neighbours", report)
+        self.assertIn("latest_601_p2.json", report)
+        self.assertIn(INCOMPLETE, report)
+        self.assertTrue(
+            any(
+                "latest_601_p2.json" in note and INCOMPLETE in note
+                for note in payload["notes"]
+            ),
+            payload["notes"],
+        )
+        self.assertFalse(
+            any(
+                note.endswith("latest_601.json") and INCOMPLETE in note
+                for note in payload["notes"]
+            ),
+            payload["notes"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

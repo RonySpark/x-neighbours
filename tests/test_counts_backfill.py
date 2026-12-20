@@ -135,8 +135,8 @@ class CountsBackfillTest(unittest.TestCase):
         self.assertIsNone(loaded[0]["mutuals"])
         text = "\n".join(xn.counts_section_lines(loaded))
         self.assertIn("Now (23 Oct): 2 followers · 1 verified · 1 following · 1 mutual · ratio 2.00", text)
-        self.assertIn("7 days: followers +1 · verified +1", text)
-        self.assertNotIn("following", text.split("7 days:", 1)[1])
+        self.assertIn("7 days: followers +1 · verified +1 · following unknown · mutuals unknown", text)
+        self.assertIn("Ratio 2.00 now vs unknown then", text)
         self.assertNotIn("0 following", text)
 
     def test_blank_followers_verified_row_is_loaded(self):
@@ -157,9 +157,11 @@ class CountsBackfillTest(unittest.TestCase):
         self.assertEqual(loaded[0]["following_total"], 8)
         self.assertEqual(loaded[0]["mutuals"], 3)
         text = "\n".join(xn.counts_section_lines(loaded))
-        self.assertIn("Now (2 Dec): 12 followers · 8 following · 3 mutuals · ratio 1.50", text)
+        self.assertIn(
+            "Now (2 Dec): 12 followers · unknown verified · 8 following · 3 mutuals · ratio 1.50",
+            text,
+        )
         self.assertNotIn("0 verified", text)
-        self.assertNotIn("verified", text)
 
     def test_backfill_keeps_blank_verified_and_recorded_following(self):
         folder = tempfile.mkdtemp(prefix="xn-backfill-blank-verified-")

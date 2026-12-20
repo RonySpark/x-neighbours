@@ -97,7 +97,7 @@ class EchoSnapshotTest(unittest.TestCase):
             "Now (15 Nov): 3 followers · 2 verified · 2 following · 1 mutual · ratio 1.50",
             report,
         )
-        self.assertIn("7 days: not enough history", report)
+        self.assertIn("7 days: no counts for 8 Nov", report)
         self.assertIn("30 days: not enough history", report)
 
     def test_cli_missing_following_says_so(self):
@@ -236,6 +236,83 @@ class CountsTrendTest(unittest.TestCase):
         text = section_from(path)
         self.assertEqual(text, "No counts.csv in the snapshot folder.")
         self.assertNotIn("### Following vs followers", text)
+
+    def test_blank_followers_total_row_is_kept_and_printed_unknown(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-blank-total-")
+        path = write_counts(folder, [{
+            "date": "2026-10-18",
+            "followers_total": "",
+            "followers_verified": 10,
+            "following_total": 50,
+            "mutuals": 20,
+        }])
+        loaded = xn.load_counts_csv(path)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["date"], date(2026, 10, 18))
+        self.assertIsNone(loaded[0]["followers_total"])
+        self.assertEqual(loaded[0]["followers_verified"], 10)
+        text = section_from(loaded)
+        self.assertIn("Now (18 Oct): unknown followers", text)
+        self.assertNotIn("0 followers", text)
+        self.assertNotIn("Now (18 Oct): 0 ", text)
+
+    def test_blank_followers_total_keeps_seven_day_calendar_span(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-blank-span-")
+        rows = synthetic_counts(10)
+        rows[3]["followers_total"] = ""
+        path = write_counts(folder, rows)
+        loaded = xn.load_counts_csv(path)
+        self.assertEqual(len(loaded), 10)
+        self.assertEqual(loaded[3]["date"], date(2026, 10, 19))
+        self.assertIsNone(loaded[3]["followers_total"])
+        text = section_from(loaded)
+        self.assertIn(
+            "Now (25 Oct): 109 followers · 14 verified · 51 following · 23 mutuals · ratio 2.14",
+            text,
+        )
+        seven = text.split("7 days:", 1)[1].split("30 days:", 1)[0]
+        self.assertIn("followers +7", seven)
+        self.assertNotIn("followers +8", seven)
+        self.assertNotIn("followers +9", seven)
+
+    def test_missing_calendar_day_does_not_widen_seven_day_span(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-gap-")
+        rows = [row for i, row in enumerate(synthetic_counts(10)) if i != 2]
+        path = write_counts(folder, rows)
+        loaded = xn.load_counts_csv(path)
+        self.assertEqual(len(loaded), 9)
+        self.assertNotIn(date(2026, 10, 18), [row["date"] for row in loaded])
+        text = section_from(loaded)
+        seven = text.split("7 days:", 1)[1].split("30 days:", 1)[0]
+        self.assertIn("no counts for 18 Oct", seven)
+        self.assertNotIn("followers +8", seven)
+        self.assertNotIn("followers +7", seven)
+
+    def test_blank_metric_on_comparison_day_prints_unknown_delta(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-blank-then-")
+        rows = synthetic_counts(10)
+        rows[2]["followers_total"] = ""
+        path = write_counts(folder, rows)
+        text = section_from(path)
+        seven = text.split("7 days:", 1)[1].split("30 days:", 1)[0]
+        self.assertIn("followers unknown", seven)
+        self.assertNotIn("followers +", seven)
+        self.assertNotIn("followers 0", seven)
+
+    def test_real_zero_followers_total_stays_zero(self):
+        folder = tempfile.mkdtemp(prefix="xn-counts-zero-")
+        path = write_counts(folder, [{
+            "date": "2026-10-18",
+            "followers_total": 0,
+            "followers_verified": 0,
+            "following_total": 50,
+            "mutuals": 0,
+        }])
+        loaded = xn.load_counts_csv(path)
+        self.assertEqual(loaded[0]["followers_total"], 0)
+        text = section_from(loaded)
+        self.assertIn("Now (18 Oct): 0 followers · 0 verified · 50 following · 0 mutuals", text)
+        self.assertNotIn("unknown followers", text)
 
 
 def write_snapshot(folder, name, payload):

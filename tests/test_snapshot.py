@@ -379,5 +379,178 @@ class WrappedSnapshotTest(unittest.TestCase):
         self.assertIn("followers list", str(third.exception))
 
 
+PAGE_DAY = "2026-11-15"
+PAGE_FOLLOWER = {
+    "id": "301",
+    "username": "nia_brook",
+    "name": "Nia Brook",
+    "verified": False,
+}
+PAGE_USER_A = {
+    "id": "401",
+    "username": "omar_pell",
+    "name": "Omar Pell",
+    "verified": False,
+}
+PAGE_USER_B = {
+    "id": "402",
+    "username": "pia_rowan",
+    "name": "Pia Rowan",
+    "verified": True,
+}
+PAGE_USER_C = {
+    "id": "403",
+    "username": "quin_hart",
+    "name": "Quin Hart",
+    "verified": False,
+}
+
+
+def write_nested(folder, rel, payload):
+    path = os.path.join(folder, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        if isinstance(payload, str):
+            fh.write(payload)
+        else:
+            json.dump(payload, fh)
+    return path
+
+
+def page_snapshot_folder():
+    folder = tempfile.mkdtemp(prefix="xn-follow-pages-")
+    write_snapshot(folder, f"{PAGE_DAY}.json", [PAGE_FOLLOWER])
+    return folder
+
+
+class FollowingPageFallbackTest(unittest.TestCase):
+    """When following/<day>.json is absent, merge saved following pages.
+
+    Handles and ids here are fictional.
+    """
+
+    def test_merged_following_file_wins_over_page_files(self):
+        folder = page_snapshot_folder()
+        write_nested(folder, os.path.join("following", f"{PAGE_DAY}.json"), {
+            PAGE_USER_A["id"]: PAGE_USER_A,
+        })
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p1.json"),
+            {"data": [PAGE_USER_B]},
+        )
+        write_nested(
+            folder,
+            os.path.join("pages", "following", PAGE_DAY, "all.json"),
+            [PAGE_USER_C],
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"]})
+        self.assertNotIn(PAGE_USER_B["id"], data.following)
+        self.assertNotIn(PAGE_USER_C["id"], data.following)
+        _day, _followers, following = xn.load_echo_snapshot(folder)
+        self.assertEqual(
+            [user["id"] for user in following["data"]],
+            [PAGE_USER_A["id"]],
+        )
+
+    def test_pages_day_following_files_merge_both_pages(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p1.json"),
+            {"data": [PAGE_USER_A, {"username": "no_id"}]},
+        )
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p2.json"),
+            {"data": [PAGE_USER_B]},
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"], PAGE_USER_B["id"]})
+        self.assertEqual(data.users[PAGE_USER_A["id"]]["username"], "omar_pell")
+        self.assertEqual(data.users[PAGE_USER_B["id"]]["username"], "pia_rowan")
+
+    def test_pages_following_day_all_json_list(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", "following", PAGE_DAY, "all.json"),
+            [PAGE_USER_A, PAGE_USER_B],
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"], PAGE_USER_B["id"]})
+
+    def test_pages_following_day_all_json_dict(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", "following", PAGE_DAY, "all.json"),
+            {
+                PAGE_USER_A["id"]: PAGE_USER_A,
+                PAGE_USER_B["id"]: PAGE_USER_B,
+                "skip": {"username": "no_id"},
+            },
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"], PAGE_USER_B["id"]})
+
+    def test_pages_following_day_all_json_data_object(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", "following", PAGE_DAY, "all.json"),
+            {"data": [PAGE_USER_A, PAGE_USER_C]},
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"], PAGE_USER_C["id"]})
+
+    def test_missing_following_across_all_locations_stays_missing(self):
+        folder = page_snapshot_folder()
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertTrue(data.snapshot_following_missing)
+        self.assertEqual(data.following, set())
+        _day, _followers, following = xn.load_echo_snapshot(folder)
+        self.assertIsNone(following)
+
+    def test_broken_page_files_do_not_crash_and_stay_missing(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p1.json"),
+            "{not json",
+        )
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p2.json"),
+            "{also broken",
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertTrue(data.snapshot_following_missing)
+        self.assertEqual(data.following, set())
+
+    def test_one_broken_page_still_keeps_valid_users(self):
+        folder = page_snapshot_folder()
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p1.json"),
+            "{not json",
+        )
+        write_nested(
+            folder,
+            os.path.join("pages", PAGE_DAY, "following_p2.json"),
+            {"data": [PAGE_USER_A]},
+        )
+        data = xn.Data(empty_data(), "100", snapshot_dir=folder)
+        self.assertFalse(data.snapshot_following_missing)
+        self.assertEqual(data.following, {PAGE_USER_A["id"]})
+
+
 if __name__ == "__main__":
     unittest.main()
+

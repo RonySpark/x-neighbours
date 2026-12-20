@@ -214,12 +214,13 @@ These are not in the repo, because they are accounts and secrets:
 | `keyword_tags` | Words used to group posts in content analytics. Default `Tesla` and `Adelaide` |
 | `share_branch` | Kept so an older config still loads. This fork does not open a share pull request, so the value is unused |
 | `fresh_hours` | Optional. How many hours until the bot may offer a new report. Omit it and the bot estimates: 1 hour at 60 or more interactions a day, 3 hours from 15 to 59, 8 hours under 15 |
-| `good_neighbours` | Optional path to the personal list. Prefer `--good-neighbours`, because the file lives outside the repo. A missing file is an empty list. At most 20 people |
+| `good_neighbours` | Optional path to the personal list. Prefer `--good-neighbours`, because the file lives outside the repo. A missing file is an empty list |
+| `good_neighbours_cap` | Optional list cap. Default `null` means uncapped, so every saved person is loaded. A positive integer keeps that many people. `0` is also uncapped. Override with `--good-neighbours-cap` |
 | `snapshot_dir` | Echo daily snapshot folder. Prefer `--snapshot-dir /workspace/content/followers`. Newest `YYYY-MM-DD.json` is the follower list: a JSON list of users, or an object with a `followers` list. `following/YYYY-MM-DD.json` is who you follow. If that file is missing, `pages/YYYY-MM-DD/following_*.json` then `pages/following/YYYY-MM-DD/*.json` are merged. `counts.csv` adds the following vs followers trend. When the option is absent, saved `followers_*.json` and `following_*.json` are the offline fallback |
 | `report` | `both` (default), `likes`, or `replies` |
 | `per_post`, `per_day` | Extra markdown sections. Off unless you ask |
 
-Other flags: `--config`, `--data`, `--snapshot-dir PATH`, `--out`, `--now`, `--since`, `--days`, `--first-run`, `--trial-plan`, `--estimate-reads`, `--trial-post-count`, `--name`, `--picture-only`, `--report-card`, `--rings`, `--top`, `--theme`, `--windows day,week`, `--report likes`, `--per-post`, `--per-day`, `--picture`, `--no-picture`, `--show-names`, `--no-image`, `--good-neighbours PATH`, `--state PATH`, `--timezone`, `--fresh-hours`, `--repost-weight`, `--quote-weight`, `--backfill-counts`, `--version`.
+Other flags: `--config`, `--data`, `--snapshot-dir PATH`, `--out`, `--now`, `--since`, `--days`, `--first-run`, `--trial-plan`, `--estimate-reads`, `--trial-post-count`, `--name`, `--picture-only`, `--report-card`, `--rings`, `--top`, `--theme`, `--windows day,week`, `--report likes`, `--per-post`, `--per-day`, `--picture`, `--no-picture`, `--show-names`, `--no-image`, `--good-neighbours PATH`, `--good-neighbours-cap N`, `--state PATH`, `--timezone`, `--fresh-hours`, `--repost-weight`, `--quote-weight`, `--backfill-counts`, `--version`.
 
 `--snapshot-dir` is the source of truth for followers and following. Example: `--snapshot-dir /workspace/content/followers`. It picks the newest `YYYY-MM-DD.json` (a JSON list of users, or an object `{"date": "...", "followers": [...]}`) and, when that file exists, `following/YYYY-MM-DD.json` (an id-to-user dict). If that merged file is missing, it merges `pages/YYYY-MM-DD/following_*.json`, then `pages/following/YYYY-MM-DD/*.json`. Both are converted into the same `{data: [...]}` shape as `followers_*.json`. If none of those following files can be read, following stays empty. The report says so. Snapshot age uses the same "Followers (list from 16 Nov)" line as content analytics, including the stale warning after 7 days. `counts.csv` in that folder (columns `date`, `followers_total`, `followers_verified`, `following_total`, `mutuals`, one row per day) adds a following vs followers trend: latest values, 7-day and 30-day change, and the follower/following ratio. A missing `counts.csv` skips that section with one line. Do not call `get_users_me_followers` or `get_users_me_following`. When `--snapshot-dir` is absent, the script falls back to saved `followers_*.json` and `following_*.json`.
 
@@ -260,7 +261,7 @@ Request `referenced_posts` in `post.fields`. Older dumps may say `referenced_twe
 | 4 | `get_posts_reposted_by` | Posts with reposts. Same user fields | `reposts_<postid>` |
 | 5 | `get_posts_quoted_posts` | Posts with quotes. `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,referenced_posts` | `quotes_<postid>` |
 | 6 | `get_users_liked_posts` and `get_users_posts` | Owner only, before Catch up. Likes: `max_results=20`, `post.fields=id,created_at`, `expansions=author_id`, at most two pages, saved as `my_likes_1` and `my_likes_2`. Own posts: `max_results=20`, no `exclude`, one page, `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,in_reply_to_user_id,referenced_posts`, saved as `my_posts_1`. A failed call is skipped. Those replies are how Replies marks a mention answered | `my_likes_1`, `my_posts_1` |
-| 7 | `get_users_posts` | Each good neighbour (at most 20), or at most 10 catch-up people when the list is empty. `max_results=100`, `exclude` `replies` and `retweets`, `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,in_reply_to_user_id,referenced_posts`. One more page as `latest_<userid>_p2` if the first page is all engaged | `latest_<userid>` |
+| 7 | `get_users_posts` | Each good neighbour (the whole list, or `good_neighbours_cap` people when that is set), or at most 10 catch-up people when the list is empty. `max_results=100`, `exclude` `replies` and `retweets`, `post.fields=created_at,text,conversation_id,note_tweet`, `expansions=author_id,in_reply_to_user_id,referenced_posts`. One more page as `latest_<userid>_p2` if the first page is all engaged | `latest_<userid>` |
 
 Followers and following are not in that table. Pass `--snapshot-dir /workspace/content/followers` (or set `snapshot_dir`). Do not call `get_users_me_followers` or `get_users_me_following`.
 
@@ -274,7 +275,7 @@ Likes, reposts, and quotes are one call per post. The shared budget is the liker
 
 - Likers: original posts and quotes only. Never the owner's replies. The last 24 hours and `like_count` greater than 0, or days 2–7 and `like_count` at least 3. Weekly-only (no daily run that week): every original post or quote with that count above 0.
 - Reposts and quote posts: every post, including replies. The last 24 hours: every post with that count above 0. Days 2–7: only counts of 3 or more. Weekly-only: every count above 0. Keep paging while `next_token` is present. A page of 25 is not the end of the list.
-- Latest posts: one call per good neighbour (at most 20), or at most 10 when that list is empty. If that page is already all engaged, fetch one more page.
+- Latest posts: one call per good neighbour (the whole list, or `good_neighbours_cap` people when that is set), or at most 10 when that list is empty. If that page is already all engaged, fetch one more page.
 - Already-engaged posts: at most two like pages and one page of the owner's own posts. Reuse them for the rest of the day. A failed call does not stop the report.
 - Keep paging while `next_token` is present and you are inside the day's budget. A 25-item page is not complete if a next token remains.
 
@@ -321,7 +322,7 @@ python3 x_neighbours.py \
   --windows day
 ```
 
-`examples/few/sample-report.md` is sections 1–3 of that daily report: Flowers, then Catch up with your good neighbours, then Greetings. `examples/few/sample-thanks.md` is section 4. The ⭐ Add card is separate and only lists Flowers people who are not on the list. Rebuild both datasets with `python3 examples/make_sample.py`. The list file is not rewritten by that script. Add someone with `python3 good_neighbours.py --file PATH add handle --id ID --name "Name"`. The freshness clock is `python3 report_state.py --file PATH check`.
+`examples/few/sample-report.md` is sections 1–3 of that daily report: Flowers, then Catch up with your good neighbours, then Greetings. `examples/few/sample-thanks.md` is section 4. The ⭐ Add card is separate and only lists Flowers people who are not on the list. Rebuild both datasets with `python3 examples/make_sample.py`. The list file is not rewritten by that script. Add someone with `python3 good_neighbours.py --file PATH add handle --id ID --name "Name"`. Pass `--config config.json` or `--cap N` when a list cap is set. The freshness clock is `python3 report_state.py --file PATH check`.
 
 ## Tests
 

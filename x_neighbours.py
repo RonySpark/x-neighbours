@@ -2489,6 +2489,7 @@ DEFAULTS = {
     "per_post": False,
     "per_day": False,
     "good_neighbours": None,
+    "good_neighbours_cap": None,
     "tone_labels": None,
     "snapshot_dir": None,
     "timezone": "",
@@ -2567,8 +2568,30 @@ def status_url(data, uid, post_id):
     return f"https://x.com/{handle}/status/{post_id}"
 
 
-def load_good_neighbours(path):
-    """Personal list. A missing file is an empty list. At most 20 people."""
+def resolve_good_neighbours_cap(value):
+    """None or 0 means uncapped. A positive integer is the list cap."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("good_neighbours_cap must be a positive integer, 0, or null")
+    if isinstance(value, float) and value != int(value):
+        raise ValueError("good_neighbours_cap must be a positive integer, 0, or null")
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "good_neighbours_cap must be a positive integer, 0, or null"
+        ) from exc
+    if number < 0:
+        raise ValueError("good_neighbours_cap must not be negative")
+    if number == 0:
+        return None
+    return number
+
+
+def load_good_neighbours(path, cap=None):
+    """Personal list. A missing file is an empty list. cap None loads every entry."""
+    cap = resolve_good_neighbours_cap(cap)
     if not path or not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as fh:
@@ -2586,7 +2609,7 @@ def load_good_neighbours(path):
             "name": item.get("name") or str(item["username"]).lstrip("@"),
             "added": item.get("added") or "",
         })
-        if len(people) >= 20:
+        if cap is not None and len(people) >= cap:
             break
     return people
 
@@ -4261,6 +4284,8 @@ def main():
     parser.add_argument("--no-image", action="store_true")
     parser.add_argument("--good-neighbours", dest="good_neighbours",
                         help="path to the personal good neighbours JSON; a missing file is an empty list")
+    parser.add_argument("--good-neighbours-cap", dest="good_neighbours_cap", type=int,
+                        help="optional good neighbours cap; 0 or omitted means uncapped")
     parser.add_argument("--tone-labels", dest="tone_labels",
                         help="optional CSV of post_id,tone for replies already labelled")
     args = parser.parse_args()
@@ -4283,6 +4308,10 @@ def main():
             cfg[key] = as_list(value) if key in ("exclude", "windows") else value
     cfg["exclude"] = [item.lstrip("@") for item in as_list(cfg.get("exclude"))]
     cfg["windows"] = as_list(cfg.get("windows"))
+    try:
+        cfg["good_neighbours_cap"] = resolve_good_neighbours_cap(cfg.get("good_neighbours_cap"))
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.estimate_reads is not None and not args.trial_plan:
         minutes = estimate_minutes(args.estimate_reads)
         print(json.dumps({
@@ -4361,7 +4390,8 @@ def main():
     data = Data(args.data, me_id, snapshot_dir=snapshot_dir)
     data.snapshot_folder = snapshot_dir
     data.exclude = {handle.lower() for handle in cfg["exclude"]}
-    neighbours = load_good_neighbours(cfg.get("good_neighbours"))
+    neighbours = load_good_neighbours(
+        cfg.get("good_neighbours"), cap=cfg.get("good_neighbours_cap"))
     me = {"id": me_id, "username": cfg["handle"]}
     stored = data.users.get(me_id, {})
     me.update({k: v for k, v in stored.items() if v not in (None, "")})

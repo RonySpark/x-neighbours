@@ -24,9 +24,10 @@ def snowflake_id(when):
     return str((ms - ca.TWITTER_EPOCH_MS) << 22)
 
 
-def content_row(post_id, when, text, impressions, visits, follows, replies, likes, reposts, quotes=None):
+def content_row(post_id, when, text, impressions, visits, follows, replies, likes, reposts, quotes=None, link=None):
     day = when.astimezone(timezone.utc).strftime("%a, %b %-d, %Y")
-    link = f"https://x.com/creator/status/{post_id}"
+    if link is None:
+        link = f"https://x.com/creator/status/{post_id}"
     row = (
         f'{post_id},"{day}",{text},{link},{impressions},{likes},10,0,0,'
         f"{follows},{replies},{reposts},{visits},0,0,0,0"
@@ -80,7 +81,9 @@ class PostFollowsCsvTest(unittest.TestCase):
         by_id = {row["post_id"]: row for row in got}
         self.assertNotIn("quotes", got[0])
         young, mid, old = ids
-        self.assertEqual(by_id[young]["post_url"], f"https://x.com/ronyspark/status/{young}")
+        self.assertEqual(by_id[young]["post_url"], f"https://x.com/creator/status/{young}")
+        self.assertEqual(by_id[mid]["post_url"], f"https://x.com/creator/status/{mid}")
+        self.assertEqual(by_id[old]["post_url"], f"https://x.com/creator/status/{old}")
         self.assertEqual(float(by_id[young]["age_hours_at_export"]), 24.0)
         self.assertEqual(by_id[young]["follows_window_note"], "within_48h")
         self.assertEqual(by_id[young]["new_follows"], "5")
@@ -103,6 +106,54 @@ class PostFollowsCsvTest(unittest.TestCase):
         )
         self.assertEqual({row["post_id"]: row["quotes"] for row in got}[ids[0]], "3")
 
+    def test_export_post_link_is_kept(self):
+        folder = tempfile.mkdtemp(prefix="xn-follows-link-")
+        young = EXPORT_AT - timedelta(hours=24)
+        post_id = snowflake_id(young)
+        link = f"https://x.com/weekowner/status/{post_id}"
+        write_export(folder, [content_row(post_id, young, "fresh", 100, 8, 5, 2, 4, 1, link=link)])
+        dest = os.path.join(folder, "post_follows.csv")
+        ca.write_post_follows_csv(dest, ca.load_content(folder), ca.export_mtime(folder))
+        with open(dest, newline="", encoding="utf-8") as fh:
+            got = list(csv.DictReader(fh))
+        self.assertEqual(got[0]["post_url"], link)
+
+    def test_blank_link_uses_handle_argument(self):
+        folder = tempfile.mkdtemp(prefix="xn-follows-handle-")
+        young = EXPORT_AT - timedelta(hours=24)
+        older = EXPORT_AT - timedelta(hours=60)
+        post_id = snowflake_id(young)
+        other_id = snowflake_id(older)
+        write_export(folder, [
+            content_row(post_id, young, "fresh", 100, 8, 5, 2, 4, 1, link=""),
+            content_row(other_id, older, "kept", 80, 3, 2, 1, 2, 0),
+        ])
+        dest = os.path.join(folder, "post_follows.csv")
+        ca.write_post_follows_csv(
+            dest, ca.load_content(folder), ca.export_mtime(folder), handle="weekowner",
+        )
+        with open(dest, newline="", encoding="utf-8") as fh:
+            got = {row["post_id"]: row for row in csv.DictReader(fh)}
+        self.assertEqual(got[post_id]["post_url"], f"https://x.com/weekowner/status/{post_id}")
+        self.assertEqual(got[other_id]["post_url"], f"https://x.com/creator/status/{other_id}")
+
+    def test_blank_link_without_handle_uses_status_fallback(self):
+        folder = tempfile.mkdtemp(prefix="xn-follows-fallback-")
+        young = EXPORT_AT - timedelta(hours=24)
+        older = EXPORT_AT - timedelta(hours=60)
+        post_id = snowflake_id(young)
+        other_id = snowflake_id(older)
+        write_export(folder, [
+            content_row(post_id, young, "fresh", 100, 8, 5, 2, 4, 1, link=""),
+            content_row(other_id, older, "kept", 80, 3, 2, 1, 2, 0),
+        ])
+        dest = os.path.join(folder, "post_follows.csv")
+        ca.write_post_follows_csv(dest, ca.load_content(folder), ca.export_mtime(folder))
+        with open(dest, newline="", encoding="utf-8") as fh:
+            got = {row["post_id"]: row for row in csv.DictReader(fh)}
+        self.assertEqual(got[post_id]["post_url"], f"https://x.com/i/web/status/{post_id}")
+        self.assertEqual(got[other_id]["post_url"], f"https://x.com/creator/status/{other_id}")
+
 
 class ReviewLogTest(unittest.TestCase):
     def test_query_strings_and_column_order_preserved(self):
@@ -115,9 +166,9 @@ class ReviewLogTest(unittest.TestCase):
             writer = csv.DictWriter(fh, fieldnames=["notes", "post_url", "keep_me"])
             writer.writeheader()
             writer.writerows([
-                {"notes": "first", "post_url": f"https://x.com/ronyspark/status/{young}?s=20", "keep_me": "a"},
-                {"notes": "second", "post_url": f"https://x.com/ronyspark/status/{mid}/", "keep_me": "b"},
-                {"notes": "third", "post_url": f"https://x.com/ronyspark/status/{old}?s=20", "keep_me": "c"},
+                {"notes": "first", "post_url": f"https://x.com/creator/status/{young}?s=20", "keep_me": "a"},
+                {"notes": "second", "post_url": f"https://x.com/creator/status/{mid}/", "keep_me": "b"},
+                {"notes": "third", "post_url": f"https://x.com/creator/status/{old}?s=20", "keep_me": "c"},
                 {"notes": "miss", "post_url": "https://x.com/other/status/1?s=20", "keep_me": "d"},
             ])
         ca.fill_review_log(review, ca.load_content(folder), ca.export_mtime(folder))
@@ -144,7 +195,7 @@ class ReviewLogTest(unittest.TestCase):
         with open(review, "w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=["post_url"])
             writer.writeheader()
-            writer.writerow({"post_url": f"https://x.com/ronyspark/status/{ids[0]}?s=20"})
+            writer.writerow({"post_url": f"https://x.com/creator/status/{ids[0]}?s=20"})
         cmd = [
             sys.executable, os.path.join(ROOT, "content_analytics.py"),
             "--exports", folder, "--out", out,
@@ -155,6 +206,7 @@ class ReviewLogTest(unittest.TestCase):
         with open(dest, newline="", encoding="utf-8") as fh:
             follows = list(csv.DictReader(fh))
         self.assertEqual(len(follows), 3)
+        self.assertEqual(follows[0]["post_url"], f"https://x.com/creator/status/{ids[0]}")
         self.assertEqual(follows[0]["follows_window_note"], "within_48h")
         with open(review, newline="", encoding="utf-8") as fh:
             log = list(csv.DictReader(fh))

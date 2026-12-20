@@ -8,7 +8,7 @@ ignored.
 Usage:
   python3 content_analytics.py --exports <dir> --out <dir> [--json] [--data <dir>]
   python3 content_analytics.py --exports <dir> --snapshot-dir PATH
-  python3 content_analytics.py --exports <dir> --post-follows-csv PATH [--review-log PATH]
+  python3 content_analytics.py --exports <dir> --post-follows-csv PATH [--review-log PATH] [--handle HANDLE]
 """
 import argparse
 import csv
@@ -1116,6 +1116,22 @@ def status_id_from_url(url):
     return match.group(1) if match else ""
 
 
+def follows_post_url(link, post_id, handle=None):
+    """Export Post Link when present, else a caller handle, else a handle-less status URL."""
+    text = ""
+    if link is not None and not pd.isna(link):
+        text = str(link).strip()
+        if text.lower() == "nan":
+            text = ""
+    if text:
+        return text
+    pid = str(post_id)
+    name = str(handle or "").strip().lstrip("@")
+    if name:
+        return f"https://x.com/{name}/status/{pid}"
+    return f"https://x.com/i/web/status/{pid}"
+
+
 def _int_count(row, key):
     try:
         value = row[key]
@@ -1126,7 +1142,7 @@ def _int_count(row, key):
     return int(value)
 
 
-def post_follows_rows(posts, exported_at):
+def post_follows_rows(posts, exported_at, handle=None):
     """One row per post. New follows is X's count as of export, not strictly 48h."""
     include_quotes = posts is not None and not posts.empty and "quotes" in posts.columns
     rows = []
@@ -1137,7 +1153,7 @@ def post_follows_rows(posts, exported_at):
         pid = str(post["post_id"])
         row = {
             "post_id": pid,
-            "post_url": f"https://x.com/ronyspark/status/{pid}",
+            "post_url": follows_post_url(post.get("link", ""), pid, handle),
             "posted_at_adelaide": post["adelaide_at"].isoformat(timespec="seconds"),
             "age_hours_at_export": round(age, 2),
             "impressions": _int_count(post, "impressions"),
@@ -1184,9 +1200,9 @@ def write_csv_atomic(path, fieldnames, rows):
         raise
 
 
-def write_post_follows_csv(path, posts, exported_at):
+def write_post_follows_csv(path, posts, exported_at, handle=None):
     """Write the per-post follows CSV for the content bot's 48-hour review."""
-    rows, include_quotes = post_follows_rows(posts, exported_at)
+    rows, include_quotes = post_follows_rows(posts, exported_at, handle=handle)
     write_csv_atomic(path, post_follows_fieldnames(include_quotes), rows)
     return path
 
@@ -1228,6 +1244,10 @@ def main():
         help="Echo daily snapshot folder (YYYY-MM-DD.json follower lists). Same flag as x_neighbours",
     )
     parser.add_argument(
+        "--handle",
+        help="account handle used when an export row has no Post Link",
+    )
+    parser.add_argument(
         "--post-follows-csv",
         help="write one row per post for the 48-hour review",
     )
@@ -1249,7 +1269,7 @@ def main():
         posts = load_content(args.exports)
         when = export_mtime(args.exports)
         if args.post_follows_csv:
-            write_post_follows_csv(args.post_follows_csv, posts, when)
+            write_post_follows_csv(args.post_follows_csv, posts, when, handle=args.handle)
             paths["post_follows_csv"] = args.post_follows_csv
         if args.review_log:
             fill_review_log(args.review_log, posts, when)
